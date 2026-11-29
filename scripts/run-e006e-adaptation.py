@@ -230,22 +230,6 @@ def _selected_metrics(output, label, dev, assessment):
         "prediction_dir": str(directory.resolve())}
 
 
-def _replay_loki_head_history(replay_root, draw, actual, smoke):
-    if smoke:
-        return None
-    old = json.loads((replay_root / f"budget-0100-draw-{draw:02d}" / "history.json").read_text())
-    expected = [row for row in old if row["optimizer_step"] <= MAX_UPDATES]
-    keys = ("optimizer_step", "validation_f1", "validation_ce")
-    if (len(actual) != len(expected) or any(
-            any(a[key] != b[key] for key in ("optimizer_step",))
-            or not np.allclose([a["validation_f1"], a["validation_ce"]],
-                               [b["validation_f1"], b["validation_ce"]], rtol=1e-6, atol=1e-6)
-            for a, b in zip(actual, expected, strict=True))):
-        raise ValueError(f"LOKI head draw {draw} does not reproduce its E006c CE replay through update {MAX_UPDATES}")
-    return {"reference_history": str((replay_root / f"budget-0100-draw-{draw:02d}" / "history.json").resolve()),
-            "history_rows_compared": len(expected), "matches": True}
-
-
 def _lidar_epoch(trainable):
     def operation(model, batches, optimizer, device, clip_norm, on_step=None, step_offset=0, updates=None):
         count = updates if updates is not None else 1
@@ -255,8 +239,7 @@ def _lidar_epoch(trainable):
     return operation
 
 
-def _fit_one(source, arm, draw, fit_rows, dev_rows, assessment_rows, raw_rows,
-             checkpoint, output, smoke=False):
+def _fit_one(source, arm, draw, fit_rows, dev_rows, assessment_rows, checkpoint, output, smoke=False):
     fit_dir = output / source / arm / ("smoke" if smoke else f"budget-0100-draw-{draw:02d}")
     fit_dir.mkdir(parents=True)
     seed_run(0)
@@ -268,8 +251,7 @@ def _fit_one(source, arm, draw, fit_rows, dev_rows, assessment_rows, raw_rows,
         model = e004a_run._new_head(head, "cpu")
         trainable = list(model.parameters())
         device = torch.device("cpu")
-        train_rows, val_rows = fit_rows, dev_rows
-        train_batches = e003b_run._batches(e003b_run.CachedTracks(train_rows), training=True, seed=0)
+        train_batches = e003b_run._batches(e003b_run.CachedTracks(fit_rows), training=True, seed=0)
         predict_rows = lambda current, rows: predict(current, e003b_run._batches(
             e003b_run.CachedTracks(rows), seed=0), device)
         epoch_operation = e004a_run._fixed_update_epoch(e004a_run.SETTINGS["updates_per_check"])
@@ -290,7 +272,7 @@ def _fit_one(source, arm, draw, fit_rows, dev_rows, assessment_rows, raw_rows,
         device = torch.device("cuda")
         model = source_model.to(device)
         trainable = lidar._set_trainable(model)
-        train_batches = lidar._training_batches(raw_rows["training"])
+        train_batches = lidar._training_batches(fit_rows)
         predict_rows = lambda current, rows: lidar._prediction_rows(current, rows, device)
         epoch_operation = _lidar_epoch(trainable)
 
@@ -313,22 +295,26 @@ def _fit_one(source, arm, draw, fit_rows, dev_rows, assessment_rows, raw_rows,
     settings = {"optimizer": lidar.OPTIMIZER, "max_updates": max_updates,
         "check_updates": [0, *checks], "stopping": "fixed update budget; no arm-dependent early stop",
         "clip_norm": lidar.CLIP_NORM, "batch_size": 64, "lidar_microbatch": lidar.MICROBATCH}
+
+    def record_check(row, history):
+        _write(fit_dir / "history.json", history)
+        print(f"{source}/{arm} draw {draw} update {row['optimizer_step']}/{max_updates} "
+              f"dev CE {row['validation_ce']:.4f} dev F1 {row['validation_f1']:.4f}", flush=True)
+
     fit_result = fit(model, train_batches, validate,
         torch.optim.AdamW(trainable, **lidar.OPTIMIZER), device, fit_dir,
         {"experiment": "E006e", "source": source, "arm": arm, "budget": len(fit_rows),
          "draw": draw, "source_checkpoint_sha256": SOURCE_SHA256[source],
          "source_head_sha256": SOURCE_HEAD_SHA256[source], "training_seed": 0, "settings": settings},
-        lambda _row, _history: None, epochs=len(checks), patience=e004a_run.SETTINGS["patience_checks"],
+        record_check, epochs=len(checks), patience=e004a_run.SETTINGS["patience_checks"],
         clip_norm=lidar.CLIP_NORM, initial_candidate=True,
         epoch_operation=epoch_operation, check_updates=checks,
         patience_updates=max_updates + 1, checkpoint_callback=save_ce)
-    e004a_run.shared_run.write_json(fit_dir / "history.json", fit_result["history"])
-
     results = {}
     for label, path, selection in (
             ("best-f1", fit_dir / "best.pt", fit_result["selection"]),
             ("best-ce", fit_dir / "best-ce.pt", best_ce)):
-        checkpoint_meta = reload_checkpoint(path, model, device)
+        reload_checkpoint(path, model, device)
         dev = predict_rows(model, dev_rows)
         assessment = predict_rows(model, assessment_rows)
         measured = _selected_metrics(fit_dir, label, dev, assessment)
@@ -472,9 +458,8 @@ def run(args):
                     dev_rows, assessment_rows = raw_split["development"], raw_split["assessment"]
                 if args.smoke:
                     dev_rows, assessment_rows = dev_rows[:1], assessment_rows[:1]
-                raw_fit = {"training": fit_rows} if arm == "lidar-head" else {}
                 result = _fit_one(source, arm, draw, fit_rows, dev_rows, assessment_rows,
-                                  raw_fit, checkpoint, output, smoke=args.smoke)
+                                  checkpoint, output, smoke=args.smoke)
                 results.append(result)
                 print(f"E006e {source}/{arm} draw {draw}: "
                       f"F1 update {result['best_f1']['selected_update']}, "

@@ -22,13 +22,16 @@ def batch_for(arm):
         [float("nan"), float("nan"), float("nan")],
     ], dtype=torch.float32)
     flags = flags.reshape(2, 3, 3)
+    selected_flags = {"g": flags[..., :1], "g-rgb": flags[..., :2],
+                      "g-utonia": flags[..., [0, 2]], "g-rgb-utonia": flags}
     result = {"geometry": torch.randn(2, 3, 20),
-              "flags": flags[..., :2] if arm == "g-rgb" else flags,
+              "flags": selected_flags[arm],
               "lengths": torch.tensor([3, 1], dtype=torch.int64)}
     result["geometry"][1, 1:] = float("nan")
-    result["rgb_frames"] = [tokens(256, 772), tokens(0, 772), tokens(256, 772),
-                            tokens(256, 772), tokens(0, 772), tokens(0, 772)]
-    if arm == "g-rgb-utonia":
+    if "rgb" in arm:
+        result["rgb_frames"] = [tokens(256, 772), tokens(0, 772), tokens(256, 772),
+                                tokens(256, 772), tokens(0, 772), tokens(0, 772)]
+    if "utonia" in arm:
         result["lidar_levels"] = ([tokens(2, 77), tokens(0, 77), tokens(0, 77), tokens(3, 77), tokens(0, 77), tokens(0, 77)],
                                   [tokens(3, 221), tokens(0, 221), tokens(0, 221), tokens(2, 221), tokens(0, 221), tokens(0, 221)])
     return result
@@ -55,24 +58,32 @@ class E005ModelTest(unittest.TestCase):
                 self.assertTrue(torch.isfinite(logits).all())
                 self.assertTrue(torch.equal(logits[1, 1:], torch.zeros_like(logits[1, 1:])))
                 single = {"geometry": batch["geometry"][1:2, :1], "flags": batch["flags"][1:2, :1],
-                          "lengths": torch.tensor([1]), "rgb_frames": [batch["rgb_frames"][3]]}
+                          "lengths": torch.tensor([1])}
+                if model.rgb is not None:
+                    single["rgb_frames"] = [batch["rgb_frames"][3]]
                 if model.lidar is not None:
                     single["lidar_levels"] = ([batch["lidar_levels"][0][3]], [batch["lidar_levels"][1][3]])
                 self.assertTrue(torch.allclose(logits[1, 0], model(single)[0, 0], atol=1e-6, rtol=1e-6))
                 fused = captured[0]
-                self.assertTrue(torch.equal(fused[0, 1, 64:192], torch.zeros(128)))
-                if arm == "g-rgb-utonia":
-                    self.assertTrue(torch.equal(fused[0, 1, 192:320], torch.zeros(128)))
-                    self.assertTrue(torch.equal(fused[0, 2, 192:320], torch.zeros(128)))
+                if model.rgb is not None:
+                    self.assertTrue(torch.equal(fused[0, 1, 64:192], torch.zeros(128)))
+                if model.lidar is not None:
+                    start = 192 if model.rgb is not None else 64
+                    self.assertTrue(torch.equal(fused[0, 1, start:start + 128], torch.zeros(128)))
+                    self.assertTrue(torch.equal(fused[0, 2, start:start + 128], torch.zeros(128)))
                 model.train()
                 with patch("pedestrian_behavior.models.e005.checkpoint", wraps=torch_checkpoint) as calls:
                     model(batch, mode="ordinary")
                     self.assertEqual(calls.call_count, 0)
                     model(batch).square().mean().backward()
-                    self.assertGreater(calls.call_count, 0)
-                self.assertIsNotNone(model.rgb.seed.grad)
-                self.assertGreater(model.rgb.seed.grad.abs().sum().item(), 0.)
-                self.assertGreater(model.rgb.project.weight.grad.abs().sum().item(), 0.)
+                    if model.rgb is not None or model.lidar is not None:
+                        self.assertGreater(calls.call_count, 0)
+                    else:
+                        self.assertEqual(calls.call_count, 0)
+                if model.rgb is not None:
+                    self.assertIsNotNone(model.rgb.seed.grad)
+                    self.assertGreater(model.rgb.seed.grad.abs().sum().item(), 0.)
+                    self.assertGreater(model.rgb.project.weight.grad.abs().sum().item(), 0.)
                 if model.lidar is not None:
                     self.assertGreater(model.lidar.seed.grad.abs().sum().item(), 0.)
                     self.assertGreater(model.lidar.stage3.weight.grad.abs().sum().item(), 0.)

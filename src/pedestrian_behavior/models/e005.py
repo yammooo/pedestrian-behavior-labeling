@@ -10,8 +10,10 @@ from torch.utils.checkpoint import checkpoint
 from .e002f import BiLSTMTemporalBlock
 
 
-ARMS = ("g-rgb", "g-rgb-utonia")
-BRANCH_FLAGS = {"g-rgb": ("geometry_valid", "rgb_valid"),
+ARMS = ("g", "g-rgb", "g-utonia", "g-rgb-utonia")
+BRANCH_FLAGS = {"g": ("geometry_valid",),
+                "g-rgb": ("geometry_valid", "rgb_valid"),
+                "g-utonia": ("geometry_valid", "lidar_valid"),
                 "g-rgb-utonia": ("geometry_valid", "rgb_valid", "lidar_valid")}
 
 
@@ -140,12 +142,14 @@ class E005Classifier(nn.Module):
             raise ValueError("Expected a boolean sort_frames_by_tokens setting")
         self.geometry = nn.Sequential(nn.Linear(20, 64), nn.GELU(), nn.Linear(64, 64), nn.GELU())
         self.geometry_norm = nn.LayerNorm(64)
-        self.rgb = RGBPatchReadout(folded_attention=folded)
-        self.rgb_norm = nn.LayerNorm(128)
-        self.rgb_branch_dropout = nn.Dropout1d(.5)
-        self.lidar = UtoniaReadout(folded_attention=folded) if arm == "g-rgb-utonia" else None
+        has_rgb = "rgb" in arm
+        has_lidar = "utonia" in arm
+        self.rgb = RGBPatchReadout(folded_attention=folded) if has_rgb else None
+        self.rgb_norm = nn.LayerNorm(128) if has_rgb else None
+        self.rgb_branch_dropout = nn.Dropout1d(.5) if has_rgb else None
+        self.lidar = UtoniaReadout(folded_attention=folded) if has_lidar else None
         self.lidar_norm = nn.LayerNorm(128) if self.lidar is not None else None
-        self.fusion = nn.Linear(64 + 128 + 128 * int(self.lidar is not None) + len(BRANCH_FLAGS[arm]), 128)
+        self.fusion = nn.Linear(64 + 128 * int(has_rgb) + 128 * int(has_lidar) + len(BRANCH_FLAGS[arm]), 128)
         self.temporal = BiLSTMTemporalBlock(.1)
         self.final_norm = nn.LayerNorm(128)
         self.head = nn.Linear(128, 4)
@@ -217,13 +221,16 @@ class E005Classifier(nn.Module):
         flags = flags.masked_fill(~valid[..., None], 0.)
         g = self.geometry_norm(self.geometry(geometry)) * flags[..., :1]
 
-        rgb_frames = batch["rgb_frames"]
-        rgb_valid = (flags[..., 1].bool() & valid).reshape(-1).tolist()
-        self._check_tokens(rgb_frames, 772, rgb_valid, patch=True)
-        rgb_counts = [len(x) for x in rgb_frames]
+        rgb_counts = []
+        if self.rgb is not None:
+            rgb_frames = batch["rgb_frames"]
+            rgb_valid = (flags[..., 1].bool() & valid).reshape(-1).tolist()
+            self._check_tokens(rgb_frames, 772, rgb_valid, patch=True)
+            rgb_counts = [len(x) for x in rgb_frames]
         if self.lidar is not None:
             stage3, stage5 = batch["lidar_levels"]
-            lidar_valid = (flags[..., 2].bool() & valid).reshape(-1).tolist()
+            lidar_index = 2 if self.rgb is not None else 1
+            lidar_valid = (flags[..., lidar_index].bool() & valid).reshape(-1).tolist()
             self._check_tokens(stage3, 77, lidar_valid, allow_empty=True)
             self._check_tokens(stage5, 221, lidar_valid, allow_empty=True)
             lidar_counts = [len(x) + len(y) for x, y in zip(stage3, stage5)]
@@ -233,19 +240,21 @@ class E005Classifier(nn.Module):
             lidar_counts = []
         mode = mode or ("ordinary" if self._padded_tokens(rgb_counts) + self._padded_tokens(lidar_counts)
                         <= self.profile["ordinary_tokens"] else "recompute")
-        rgb = self._readout(self.rgb, rgb_counts,
-            lambda indices: [rgb_frames[i] for i in indices],
-            lambda indices, values: self.rgb.project_frames(
-                [value.to(device=device, dtype=torch.float32) for value in values]), mode)
-        rgb = self.rgb_branch_dropout(self.rgb_norm(rgb.reshape(b, t, 128)).transpose(1, 2)).transpose(1, 2)
-        rgb = rgb * flags[..., 1:2]
-        descriptors = [g, rgb]
+        descriptors = [g]
+        if self.rgb is not None:
+            rgb = self._readout(self.rgb, rgb_counts,
+                lambda indices: [rgb_frames[i] for i in indices],
+                lambda indices, values: self.rgb.project_frames(
+                    [value.to(device=device, dtype=torch.float32) for value in values]), mode)
+            rgb = self.rgb_branch_dropout(self.rgb_norm(rgb.reshape(b, t, 128)).transpose(1, 2)).transpose(1, 2)
+            rgb = rgb * flags[..., 1:2]
+            descriptors.append(rgb)
 
         if self.lidar is not None:
             lidar = self._readout(self.lidar, lidar_counts,
                 lambda indices: [value for i in indices for value in (stage3[i], stage5[i])],
                 lambda _, values: self._project_lidar(values, device), mode)
-            lidar = self.lidar_norm(lidar.reshape(b, t, 128)) * flags[..., 2:3]
+            lidar = self.lidar_norm(lidar.reshape(b, t, 128)) * flags[..., lidar_index:lidar_index + 1]
             descriptors.append(lidar)
 
         x = self.fusion(torch.cat((*descriptors, flags), -1))

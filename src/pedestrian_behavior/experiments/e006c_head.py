@@ -189,7 +189,7 @@ def _capture(model, samples):
     return rows
 
 
-def _extract(args, split_groups, assessment_groups, models, probe, tiny_path, *, smoke=False):
+def _extract(args, split_groups, assessment_groups, models, probe, tiny_path, *, smoke=False, capture=_capture):
     dataset = args.dataset.resolve()
     adapter = EuroPVIAdapter(dataset)
     sequence_to_group = {}
@@ -226,7 +226,7 @@ def _extract(args, split_groups, assessment_groups, models, probe, tiny_path, *,
                     "sequence": sequence_id, "capture_group": sequence_to_group[sequence_id]}
                 samples.append(sample)
             for start in range(0, len(samples), 2):
-                rows = _capture(state["model"], samples[start:start + 2])
+                rows = capture(state["model"], samples[start:start + 2])
                 results[source][part].extend(rows)
         if index == 1 or index % 10 == 0 or index == len(sequences):
             print(f"Encoded {index}/{len(sequences)} sequences: {sequence_id}", flush=True)

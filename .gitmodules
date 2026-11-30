@@ -1,0 +1,4 @@
+[submodule "paper-manuscript"]
+	path = paper/manuscript
+	url = https://github.com/yammooo/pedestrian-behavior-paper.git
+	branch = main

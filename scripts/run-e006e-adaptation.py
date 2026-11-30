@@ -347,8 +347,11 @@ def run(args):
     audit, cal_groups, fit_groups, dev_groups, assessment_groups = e006c_head._check_audit(args.audit, args.dataset)
     source_summary, probe, tiny_path, encoder_summary = _load_source_evidence(
         args.outputs_root, args.e006b_run)
+    checkpoints = {"road-waymo": args.road_checkpoint, "loki": args.loki_checkpoint}
+    sources = (args.source,) if args.source else tuple(checkpoints)
     source_info = {}
-    for source, path in (("road-waymo", args.road_checkpoint), ("loki", args.loki_checkpoint)):
+    for source in sources:
+        path = checkpoints[source]
         checkpoint, evidence = _load_checkpoint(source, path, source_summary)
         postnorm, postnorm_files = _load_postnorm(source, FEATURE_ROOTS[source], source_summary,
                                                   smoke=args.smoke)
@@ -358,10 +361,11 @@ def run(args):
 
     plan = None
     if not args.smoke:
-        plan = _load_plan(args.subset_plan, source_info["loki"]["postnorm"]["training"],
+        plan = _load_plan(args.subset_plan, source_info[sources[0]]["postnorm"]["training"],
             {"fit": fit_groups, "development": dev_groups, "assessment": assessment_groups})
         if checksum(LOKI_RUN / "subset-plans.json") != checksum(args.subset_plan):
             raise ValueError("Archived E006c LOKI plan differs from the pinned plan")
+    if not args.smoke and "loki" in sources:
         ce_summary = json.loads((args.loki_head_replay / "summary.json").read_text())
         if (ce_summary.get("status") != "complete" or ce_summary.get("subset_plan_sha256") != PLAN_SHA256
                 or ce_summary.get("source_checkpoint_sha256") != SOURCE_SHA256["loki"]):
@@ -394,7 +398,9 @@ def run(args):
 
     results, anchors, extraction = [], [], {}
     started = datetime.now(timezone.utc).isoformat()
-    for source in ("road-waymo", "loki"):
+
+    def fit_source(source):
+        # Keep raw tokens and their batch/split references local to this source.
         checkpoint = source_info[source]["checkpoint"]
         samples = lidar._records_for(args, input_groups, probe, tiny_path, checkpoint["normalization"])
         raw_split = _split_samples(samples, memberships)
@@ -464,11 +470,12 @@ def run(args):
                 print(f"E006e {source}/{arm} draw {draw}: "
                       f"F1 update {result['best_f1']['selected_update']}, "
                       f"CE update {result['best_ce']['selected_update']}", flush=True)
-        del samples, raw_split, pre_rows, post_rows
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
 
-    if not args.smoke:
+    for source in sources:
+        fit_source(source)
+        torch.cuda.empty_cache()
+
+    if not args.smoke and "loki" in sources:
         replay_rows = {(row["draw"], name): row[name] for row in ce_summary["results"]
                        for name in ("f1", "minimum_ce")}
         for result in results:
@@ -518,6 +525,7 @@ def main():
     parser.add_argument("--road-checkpoint", type=Path, default=ROAD_CHECKPOINT)
     parser.add_argument("--loki-checkpoint", type=Path, default=LOKI_CHECKPOINT)
     parser.add_argument("--loki-head-replay", type=Path, default=LOKI_CE_RUN)
+    parser.add_argument("--source", choices=("road-waymo", "loki"), help="Run only the selected source checkpoint")
     parser.add_argument("--device", choices=("cuda",), default="cuda")
     parser.add_argument("--smoke", action="store_true", help="Use three calibration sequences and one update")
     parser.add_argument("--output", required=True, type=Path)

@@ -14,6 +14,7 @@ import torch
 from pedestrian_behavior.accumulation import train_accumulated_epoch
 from pedestrian_behavior.data.multimodal import LogicalBatches, PredictionBatches
 from pedestrian_behavior.models import e005
+from pedestrian_behavior.training import save_checkpoint
 
 from . import e001b_run
 from .e001 import CLASSES
@@ -154,14 +155,28 @@ class JointSpatialBatches(SpatialBatches):
 
 
 def enable_aalto_fast(arm, device):
-    if arm != DEFAULT_ARM or device != "cuda" or not torch.cuda.is_available():
-        raise ValueError("--aalto-fast requires the geometry + RGB + Utonia arm on CUDA")
+    if arm not in e005.ARMS or device != "cuda" or not torch.cuda.is_available():
+        raise ValueError("--aalto-fast requires an E005 arm on CUDA")
     free, total = torch.cuda.mem_get_info()
     cap = min(int(total * .89), free - 768 * 1024**2)
     if cap < 11_000_000_000:
         raise ValueError("--aalto-fast requires at least 11 GB of free allocator capacity")
     torch.cuda.set_per_process_memory_fraction(cap / total)
     return cap
+
+
+def _best_ce_checkpoint():
+    best = [None]
+
+    def callback(output, model, evidence):
+        ce = evidence["validation"]["track_ce"]
+        epoch = evidence["epoch"]
+        if best[0] is None or ce < best[0]["ce"]:
+            best[0] = {"epoch": epoch, "ce": ce}
+            save_checkpoint(Path(output) / "best-ce.pt", model,
+                            evidence | {"checkpoint": "best-ce", "selection": best[0]})
+
+    return callback
 
 
 def axes(arm):
@@ -252,8 +267,9 @@ def _joint_assembly(args, *, allow_partial=False):
 
     fast = getattr(args, "aalto_fast", False)
     profile = AALTO_FAST_PROFILE if fast else PROFILE
-    max_tracks = AALTO_FAST_TRACKS if fast else 1 if args.arm == DEFAULT_ARM else 4
-    workers = AALTO_FAST_READERS if fast and args.arm == DEFAULT_ARM else 1
+    lidar = "utonia" in args.arm
+    max_tracks = AALTO_FAST_TRACKS if fast else 1 if lidar else 4
+    workers = AALTO_FAST_READERS if fast and lidar else 1
     joint_profile = getattr(args, "joint_profile", None)
     if joint_profile is not None:
         record = json.loads(Path(joint_profile).read_text())
@@ -271,7 +287,7 @@ def _joint_assembly(args, *, allow_partial=False):
     def batches(dataset, training=False, seed=0):
         cls = JointSpatialBatches if getattr(dataset, "source_indices", None) else SpatialBatches
         logical = cls(dataset, {"max_tracks": max_tracks}, training, seed,
-                      prefetch=args.arm == DEFAULT_ARM, prefetch_workers=workers)
+                      prefetch=lidar, prefetch_workers=workers)
         return logical if training else PredictionBatches(logical)
 
     def validate(model):
@@ -303,7 +319,7 @@ def _joint_assembly(args, *, allow_partial=False):
                    "caches": {s: {"path": str(caches[s].root), "manifest_sha256": caches[s].manifest_sha256,
                                   "population": caches[s].record["population"],
                                   "provenance": caches[s].record["provenance"]} for s in sources},
-                   "batching": {"max_tracks": max_tracks, "prefetch_microbatches": workers if args.arm == DEFAULT_ARM else 0},
+                   "batching": {"max_tracks": max_tracks, "prefetch_microbatches": workers if lidar else 0},
                    "held_out_tests": False, "exploratory": True},
         "normalization": normalization,
         "datasets": {s: baselines[s]["datasets"][s] for s in sources},
@@ -315,6 +331,7 @@ def _joint_assembly(args, *, allow_partial=False):
         "validation_metrics": validate,
         "evaluation_splits": [(s, "validation") for s in sources], "conditions": conditions,
         "kind": "exploratory-joint-validation", "log_learning_rate": True,
+        "checkpoint_callback": _best_ce_checkpoint(),
         "close": training.close,
     }
 
@@ -348,7 +365,7 @@ def assembly(args, *, allow_partial=False):
             for locator, entry in entries.items()):
         raise ValueError(f"E005 cached track references differ from the frozen {source} population")
 
-    lidar = args.arm == DEFAULT_ARM
+    lidar = "utonia" in args.arm
     fast = getattr(args, "aalto_fast", False)
     profile = AALTO_FAST_PROFILE if fast else PROFILE
     if fast and source == "road-waymo":
@@ -384,7 +401,8 @@ def assembly(args, *, allow_partial=False):
         "epoch_operation": partial(train_accumulated_epoch, peak_lr=SETTINGS["optimizer"]["lr"],
                                    warmup_steps=warmup),
         "evaluation_splits": [(source, "validation")], "conditions": conditions,
-        "kind": "exploratory-source-validation", "log_learning_rate": True, "close": cache.close,
+        "kind": "exploratory-source-validation", "log_learning_rate": True,
+        "checkpoint_callback": _best_ce_checkpoint(), "close": cache.close,
     }
 
 
@@ -398,7 +416,7 @@ def run(args):
     if output == runs or not output.is_relative_to(runs) or any(output.is_relative_to(path) for path in cache_paths):
         raise ValueError("Use a fresh output directory under outputs/experiments/E005/runs")
     if getattr(args, "aalto_fast", None) is None:
-        args.aalto_fast = (args.arm == DEFAULT_ARM and args.device == "cuda" and torch.cuda.is_available()
+        args.aalto_fast = ("utonia" in args.arm and args.device == "cuda" and torch.cuda.is_available()
                            and torch.cuda.get_device_name() == AALTO_GPU)
     if args.aalto_fast:
         args.allocator_cap_bytes = enable_aalto_fast(args.arm, args.device)
@@ -421,6 +439,6 @@ def main():
     parser.add_argument("--joint-profile", type=Path, help="Completed joint training calibration JSON")
     parser.add_argument("--epochs", type=int, default=SETTINGS["epochs"], help="Maximum training epochs")
     parser.add_argument("--aalto-fast", action=argparse.BooleanOptionalAction,
-                        help="Use the calibrated profile (default for g-rgb-utonia on the RTX 4080 Laptop GPU)")
+                        help="Use the calibrated profile (default for Utonia arms on the RTX 4080 Laptop GPU)")
     parser.add_argument("--output", type=Path, required=True)
     run(parser.parse_args())

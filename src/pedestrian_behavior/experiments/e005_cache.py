@@ -492,7 +492,7 @@ class E005FeatureDataset:
     """Join frozen E001b geometry and labels with the selected spatial cache arms."""
 
     def __init__(self, baseline, cache, arm):
-        if arm not in ("g-rgb", "g-rgb-utonia"):
+        if arm not in ("g", "g-rgb", "g-utonia", "g-rgb-utonia"):
             raise ValueError("Unknown E005 feature arm")
         self.baseline, self.cache, self.arm = baseline, cache, arm
         self.entries = baseline.entries
@@ -510,13 +510,17 @@ class E005FeatureDataset:
         n, locator = len(sample["targets"]), sample["locator"]
         if len(geometry) != n:
             raise ValueError("E005 geometry/target timeline mismatch")
-        rgb = [torch.from_numpy(self.cache.rgb_frame(locator, slot)) for slot in range(n)]
-        rgb_valid = torch.tensor([len(x) > 0 for x in rgb], dtype=torch.bool)
-        source_flags = {"rgb_valid": rgb_valid.numpy()}
-        flags = [geometry[:, [8, 9, 10, 11, 18, 19]].bool().any(-1), rgb_valid]
+        has_rgb, has_lidar = "rgb" in self.arm, "utonia" in self.arm
+        source_flags = {}
+        flags = [geometry[:, [8, 9, 10, 11, 18, 19]].bool().any(-1)]
         sample["geometry"] = geometry
-        sample["rgb_frames"] = rgb
-        if self.arm == "g-rgb-utonia":
+        if has_rgb:
+            rgb = [torch.from_numpy(self.cache.rgb_frame(locator, slot)) for slot in range(n)]
+            rgb_valid = torch.tensor([len(x) > 0 for x in rgb], dtype=torch.bool)
+            source_flags["rgb_valid"] = rgb_valid.numpy()
+            flags.append(rgb_valid)
+            sample["rgb_frames"] = rgb
+        if has_lidar:
             levels = list(zip(*(self.cache.lidar_frame(locator, slot) for slot in range(n)))) if n else ([], [])
             stage3, stage5 = [list(level) for level in levels]
             if len(stage3) != n or len(stage5) != n:
@@ -534,20 +538,22 @@ class E005FeatureDataset:
 def collate_e005(samples):
     if not samples:
         raise ValueError("Empty E005 batch")
+    use_rgb = "rgb_frames" in samples[0]
     use_lidar = "lidar_levels" in samples[0]
-    if any(("lidar_levels" in s) != use_lidar for s in samples):
+    if any(("rgb_frames" in s) != use_rgb or ("lidar_levels" in s) != use_lidar for s in samples):
         raise ValueError("Mixed E005 feature arms in a batch")
     lengths = torch.tensor([len(s["targets"]) for s in samples], dtype=torch.int64)
     t = int(lengths.max())
-    empty_rgb = torch.zeros((0, 772), dtype=torch.float16)
     result = {"geometry": pad_sequence([s["geometry"] for s in samples], batch_first=True, padding_value=0.),
               "flags": pad_sequence([s["flags"] for s in samples], batch_first=True, padding_value=0.),
               "targets": pad_sequence([s["targets"] for s in samples], batch_first=True, padding_value=-100),
               "gt_valid": pad_sequence([s["gt_valid"] for s in samples], batch_first=True, padding_value=False),
               "lengths": lengths, "padding_mask": torch.arange(t)[None] >= lengths[:, None],
               "locators": [s["locator"] for s in samples], "archives": [s["archive"] for s in samples],
-              "prediction_metadata": [s["prediction_metadata"] for s in samples],
-              "rgb_frames": [f for s in samples for f in s["rgb_frames"] + [empty_rgb] * (t - len(s["targets"]))]}
+              "prediction_metadata": [s["prediction_metadata"] for s in samples]}
+    if use_rgb:
+        empty_rgb = torch.zeros((0, 772), dtype=torch.float16)
+        result["rgb_frames"] = [f for s in samples for f in s["rgb_frames"] + [empty_rgb] * (t - len(s["targets"]))]
     if use_lidar:
         empty3 = torch.zeros((0, 77), dtype=torch.float16)
         empty5 = torch.zeros((0, 221), dtype=torch.float16)

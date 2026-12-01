@@ -153,6 +153,17 @@ class E005Classifier(nn.Module):
         self.temporal = BiLSTMTemporalBlock(.1)
         self.final_norm = nn.LayerNorm(128)
         self.head = nn.Linear(128, 4)
+        branch_supervision = profile.get("branch_supervision", False)
+        if type(branch_supervision) is not bool:
+            raise ValueError("Expected a boolean branch_supervision setting")
+        if branch_supervision and arm != "g-rgb-utonia":
+            raise ValueError("Branch supervision requires the full g-rgb-utonia arm")
+        self.branch_supervision = branch_supervision
+        if branch_supervision:
+            # Keep the matched run's dropout RNG sequence after initialization.
+            with torch.random.fork_rng(devices=[]):
+                self.rgb_aux_head = nn.Linear(128, 4)
+                self.lidar_aux_head = nn.Linear(128, 4)
 
     @staticmethod
     def _check_tokens(frames, width, valid, *, patch=False, allow_empty=False):
@@ -198,9 +209,13 @@ class E005Classifier(nn.Module):
         return self.lidar.project_frames([x.to(device=device, dtype=torch.float32) for x in stage3],
                                          [x.to(device=device, dtype=torch.float32) for x in stage5])
 
-    def forward(self, batch, *, mode=None):
+    def forward(self, batch, *, mode=None, auxiliary=False):
         if mode not in (None, "ordinary", "recompute"):
             raise ValueError("Unknown E005 spatial execution mode")
+        if type(auxiliary) is not bool:
+            raise ValueError("Expected a boolean auxiliary setting")
+        if auxiliary and not self.branch_supervision:
+            raise ValueError("Auxiliary branch heads are disabled in this profile")
         device = self.head.weight.device
         geometry, flags = (batch[key].to(device=device, dtype=torch.float32) for key in ("geometry", "flags"))
         lengths = batch["lengths"]
@@ -241,12 +256,16 @@ class E005Classifier(nn.Module):
         mode = mode or ("ordinary" if self._padded_tokens(rgb_counts) + self._padded_tokens(lidar_counts)
                         <= self.profile["ordinary_tokens"] else "recompute")
         descriptors = [g]
+        rgb_aux_logits = lidar_aux_logits = None
         if self.rgb is not None:
             rgb = self._readout(self.rgb, rgb_counts,
                 lambda indices: [rgb_frames[i] for i in indices],
                 lambda indices, values: self.rgb.project_frames(
                     [value.to(device=device, dtype=torch.float32) for value in values]), mode)
-            rgb = self.rgb_branch_dropout(self.rgb_norm(rgb.reshape(b, t, 128)).transpose(1, 2)).transpose(1, 2)
+            rgb = self.rgb_norm(rgb.reshape(b, t, 128))
+            if auxiliary:
+                rgb_aux_logits = self.rgb_aux_head(rgb).masked_fill(~valid[..., None], 0.)
+            rgb = self.rgb_branch_dropout(rgb.transpose(1, 2)).transpose(1, 2)
             rgb = rgb * flags[..., 1:2]
             descriptors.append(rgb)
 
@@ -254,12 +273,18 @@ class E005Classifier(nn.Module):
             lidar = self._readout(self.lidar, lidar_counts,
                 lambda indices: [value for i in indices for value in (stage3[i], stage5[i])],
                 lambda _, values: self._project_lidar(values, device), mode)
-            lidar = self.lidar_norm(lidar.reshape(b, t, 128)) * flags[..., lidar_index:lidar_index + 1]
+            lidar = self.lidar_norm(lidar.reshape(b, t, 128))
+            if auxiliary:
+                lidar_aux_logits = self.lidar_aux_head(lidar).masked_fill(~valid[..., None], 0.)
+            lidar = lidar * flags[..., lidar_index:lidar_index + 1]
             descriptors.append(lidar)
 
         x = self.fusion(torch.cat((*descriptors, flags), -1))
         x = self.temporal(x, valid)
-        return self.head(self.final_norm(x)).masked_fill(~valid[..., None], 0.)
+        main_logits = self.head(self.final_norm(x)).masked_fill(~valid[..., None], 0.)
+        if auxiliary:
+            return main_logits, rgb_aux_logits, lidar_aux_logits
+        return main_logits
 
 
 def build_model(arm, profile):

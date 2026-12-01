@@ -13,6 +13,7 @@ import torch
 
 from pedestrian_behavior.accumulation import train_accumulated_epoch
 from pedestrian_behavior.data.multimodal import LogicalBatches, PredictionBatches
+from pedestrian_behavior.evaluation import track_cross_entropy
 from pedestrian_behavior.models import e005
 from pedestrian_behavior.training import save_checkpoint
 
@@ -33,6 +34,21 @@ AALTO_FAST_TRACKS, AALTO_FAST_READERS = 2, 2
 AALTO_GPU = "NVIDIA GeForce RTX 4080 Laptop GPU"
 SPLITS = ("training", "validation")
 OBSERVATION_FLAGS = {"rgb-observed": "rgb_valid", "lidar-observed": "lidar_valid"}
+BRANCH_LOSS_WEIGHT = .1
+
+
+def _branch_objective(model, batch, targets, gt_valid, padding_mask):
+    logits, rgb_logits, lidar_logits = model(batch, auxiliary=True)
+    main = track_cross_entropy(logits, targets, gt_valid, padding_mask)
+    objective = main.sum()
+    flags = batch["flags"].to(device=targets.device, dtype=torch.bool)
+    for column, scores in enumerate((rgb_logits, lidar_logits), 1):
+        eligible = gt_valid & flags[..., column] & ~padding_mask
+        tracks = eligible.any(1).nonzero(as_tuple=True)[0]
+        if tracks.numel():
+            auxiliary = track_cross_entropy(scores[tracks], targets[tracks], eligible[tracks], padding_mask[tracks])
+            objective = objective + BRANCH_LOSS_WEIGHT * auxiliary.sum()
+    return logits, main, objective
 
 
 class SpatialBatches(LogicalBatches):
@@ -339,6 +355,9 @@ def _joint_assembly(args, *, allow_partial=False):
 def assembly(args, *, allow_partial=False):
     root = args.outputs_root.resolve()
     source = getattr(args, "source", SOURCE)
+    branch_supervision = getattr(args, "branch_supervision", False)
+    if branch_supervision and (source == "joint" or args.arm != DEFAULT_ARM):
+        raise ValueError("Branch supervision requires single-source g-rgb-utonia training")
     if source == "joint":
         return _joint_assembly(args, allow_partial=allow_partial)
     baseline = e001b_run.assemble(source, "geometry", "B", e001_root=root / "experiments/E001",
@@ -370,6 +389,8 @@ def assembly(args, *, allow_partial=False):
     profile = AALTO_FAST_PROFILE if fast else PROFILE
     if fast and source == "road-waymo":
         profile = AALTO_ROAD_FAST_PROFILE
+    if branch_supervision:
+        profile = profile | {"branch_supervision": True}
     max_tracks = AALTO_FAST_TRACKS if fast else 1 if lidar else 4
     workers = AALTO_FAST_READERS if fast else 1
     warmup = SETTINGS["warmup_epochs"] * ((len(datasets["training"]) + 63) // 64)
@@ -393,16 +414,19 @@ def assembly(args, *, allow_partial=False):
                    "cache": {"path": str(cache.root), "manifest_sha256": cache.manifest_sha256,
                              "population": population, "provenance": cache.record["provenance"]},
                    "batching": {"max_tracks": max_tracks, "prefetch_microbatches": workers if lidar else 0},
+                   **({"auxiliary_ce_weights": {"rgb": BRANCH_LOSS_WEIGHT, "lidar": BRANCH_LOSS_WEIGHT}}
+                      if branch_supervision else {}),
                    "held_out_tests": False, "exploratory": True},
         "normalization": baseline["normalization"], "datasets": {source: reference},
         "build_model": lambda: e005.build_model(args.arm, profile),
         "dataset": lambda dataset_source, split: datasets[split] if dataset_source == source else None,
         "batches": batches, "forward_batch": lambda model, batch, _: model(batch),
         "epoch_operation": partial(train_accumulated_epoch, peak_lr=SETTINGS["optimizer"]["lr"],
-                                   warmup_steps=warmup),
+                                   warmup_steps=warmup, batch_objective=_branch_objective if branch_supervision else None),
         "evaluation_splits": [(source, "validation")], "conditions": conditions,
         "kind": "exploratory-source-validation", "log_learning_rate": True,
         "checkpoint_callback": _best_ce_checkpoint(), "close": cache.close,
+        **({"run_name": f"E005-{args.output.name}"} if branch_supervision else {}),
     }
 
 
@@ -440,5 +464,6 @@ def main():
     parser.add_argument("--epochs", type=int, default=SETTINGS["epochs"], help="Maximum training epochs")
     parser.add_argument("--aalto-fast", action=argparse.BooleanOptionalAction,
                         help="Use the calibrated profile (default for Utonia arms on the RTX 4080 Laptop GPU)")
+    parser.add_argument("--branch-supervision", action="store_true", help="Add RGB and LiDAR auxiliary CE during training")
     parser.add_argument("--output", type=Path, required=True)
     run(parser.parse_args())

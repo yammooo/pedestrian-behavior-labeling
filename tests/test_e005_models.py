@@ -95,6 +95,63 @@ class E005ModelTest(unittest.TestCase):
         batch["lidar_levels"][0][0] = tokens(0, 77)
         self.assertTrue(torch.isfinite(model(batch)).all())
 
+    def test_branch_supervision_is_opt_in_and_preserves_default_state(self):
+        torch.manual_seed(41)
+        default = build_model("g-rgb-utonia", PROFILE).eval()
+        rng = torch.get_rng_state()
+        torch.manual_seed(41)
+        explicit_default = build_model("g-rgb-utonia", PROFILE | {"branch_supervision": False}).eval()
+        torch.manual_seed(41)
+        with_auxiliary = build_model("g-rgb-utonia", PROFILE | {"branch_supervision": True}).eval()
+        self.assertTrue(torch.equal(torch.get_rng_state(), rng))
+        self.assertFalse(default.branch_supervision)
+        self.assertEqual(default.state_dict().keys(), explicit_default.state_dict().keys())
+        for actual, expected in zip(default.state_dict().values(), explicit_default.state_dict().values()):
+            torch.testing.assert_close(actual, expected)
+        batch = batch_for("g-rgb-utonia")
+        torch.testing.assert_close(default(batch), explicit_default(batch))
+        torch.testing.assert_close(default(batch), with_auxiliary(batch))
+        with self.assertRaisesRegex(ValueError, "disabled"):
+            default(batch, auxiliary=True)
+        with self.assertRaisesRegex(ValueError, "full g-rgb-utonia"):
+            build_model("g-rgb", PROFILE | {"branch_supervision": True})
+
+    def test_auxiliary_heads_tap_pre_dropout_and_isolate_gradients(self):
+        model = build_model("g-rgb-utonia", PROFILE | {"branch_supervision": True}).train()
+        batch = batch_for("g-rgb-utonia")
+        rgb_inputs, lidar_inputs = [], []
+        rgb_hook = model.rgb_norm.register_forward_hook(lambda _m, _i, output: rgb_inputs.append(output))
+        lidar_hook = model.lidar_norm.register_forward_hook(lambda _m, _i, output: lidar_inputs.append(output))
+        main, rgb_logits, lidar_logits = model(batch, mode="ordinary", auxiliary=True)
+        rgb_hook.remove()
+        lidar_hook.remove()
+        self.assertEqual(tuple(main.shape), (2, 3, 4))
+        self.assertEqual(tuple(rgb_logits.shape), (2, 3, 4))
+        self.assertEqual(tuple(lidar_logits.shape), (2, 3, 4))
+        valid = torch.arange(3)[None] < batch["lengths"][:, None]
+        torch.testing.assert_close(rgb_logits[valid], model.rgb_aux_head(rgb_inputs[0])[valid])
+        torch.testing.assert_close(lidar_logits[valid], model.lidar_aux_head(lidar_inputs[0])[valid])
+
+        model.zero_grad(set_to_none=True)
+        _, rgb_logits, _ = model(batch, mode="ordinary", auxiliary=True)
+        rgb_logits.square().sum().backward()
+        self.assertGreater(model.rgb_aux_head.weight.grad.abs().sum().item(), 0.)
+        self.assertGreater(model.rgb.project.weight.grad.abs().sum().item(), 0.)
+        self.assertIsNone(model.lidar_aux_head.weight.grad)
+        self.assertIsNone(model.lidar.stage3.weight.grad)
+        for module in (model.geometry, model.fusion, model.temporal):
+            self.assertTrue(all(parameter.grad is None for parameter in module.parameters()))
+
+        model.zero_grad(set_to_none=True)
+        _, _, lidar_logits = model(batch, mode="ordinary", auxiliary=True)
+        lidar_logits.square().sum().backward()
+        self.assertGreater(model.lidar_aux_head.weight.grad.abs().sum().item(), 0.)
+        self.assertGreater(model.lidar.stage3.weight.grad.abs().sum().item(), 0.)
+        self.assertIsNone(model.rgb_aux_head.weight.grad)
+        self.assertIsNone(model.rgb.project.weight.grad)
+        for module in (model.geometry, model.fusion, model.temporal):
+            self.assertTrue(all(parameter.grad is None for parameter in module.parameters()))
+
     def test_recompute_matches_ordinary_outputs_and_gradients(self):
         model = build_model("g-rgb", PROFILE).train()
         batch = batch_for("g-rgb")

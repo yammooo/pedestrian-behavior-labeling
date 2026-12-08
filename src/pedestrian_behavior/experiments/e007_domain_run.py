@@ -291,7 +291,7 @@ def _training_assembly(args):
 
     prepared["config"] = prepared["config"] | {
         "experiment": "E007-domain-adversarial", "source": "joint", "arm": "g-rgb-utonia",
-        "architecture": "E005 full model; 6 epochs; seed 0",
+        "architecture": "E005 full model; seed 0",
         "domain_adversarial": {
             "lambda": DOMAIN_LAMBDA, "conditional_on": "ground-truth four-state one-hot",
             "representation": "E005 final_norm h (128-D)", "domain_head": [132, 64, 2],
@@ -316,10 +316,14 @@ def _training_assembly(args):
 
     def check_terminal(model, evaluations, fitted, output, device, run):
         checkpoint = reload_checkpoint(Path(output) / "last.pt", model, device)
-        if checkpoint.get("epoch") != TRAIN_EPOCHS or set(checkpoint["model_state"]) != set(model.state_dict()):
-            raise ValueError("Terminal checkpoint is not an E005-compatible epoch-6 state")
+        history = fitted["history"]
+        terminal_epoch = history[-1]["epoch"] if history else None
+        if (type(terminal_epoch) is not int or terminal_epoch < 1 or terminal_epoch > args.epochs
+                or checkpoint.get("epoch") != terminal_epoch
+                or set(checkpoint["model_state"]) != set(model.state_dict())):
+            raise ValueError("Terminal checkpoint does not match the final E005-compatible training epoch")
         write_json(Path(output) / "terminal-checkpoint.json", {
-            "path": "last.pt", "epoch": checkpoint["epoch"], "model": "E005 full g-rgb-utonia BiLSTM",
+            "path": "last.pt", "epoch": terminal_epoch, "model": "E005 full g-rgb-utonia BiLSTM",
             "model_state_keys": len(checkpoint["model_state"]), "domain_head_in_checkpoint": False,
             "source_validation_from_epoch_history": True,
         })
@@ -341,8 +345,14 @@ def train(args):
     if args.aalto_fast:
         args.allocator_cap_bytes = e005_run.enable_aalto_fast(args.arm, args.device)
     torch.set_num_threads(args.cpu_threads)
-    settings = BASE_SETTINGS | {"seed": 0, "epochs": TRAIN_EPOCHS, "patience": TRAIN_EPOCHS,
-                               "domain_adversarial": {"lambda": DOMAIN_LAMBDA}}
+    full_training = args.full_training
+    settings = BASE_SETTINGS | {
+        "seed": 0,
+        "epochs": BASE_SETTINGS["epochs"] if full_training else TRAIN_EPOCHS,
+        "patience": BASE_SETTINGS["patience"] if full_training else TRAIN_EPOCHS,
+        "domain_adversarial": {"lambda": DOMAIN_LAMBDA},
+    }
+    args.epochs = settings["epochs"]
     args.gradient_reversal_check = gradient_reversal_self_check(DOMAIN_LAMBDA)
     return run_attempt("joint", args.arm, "bilstm-96", output, args.device, settings=settings,
                        assemble=lambda *_: _training_assembly(args), classes=CLASSES,
@@ -361,6 +371,9 @@ def train_main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cpu-threads", type=int, default=2)
     parser.add_argument("--aalto-fast", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--full-training", action="store_true",
+                        help=f"Use the E006a budget ({BASE_SETTINGS['epochs']} epoch cap, "
+                             f"{BASE_SETTINGS['patience']} epochs of F1 patience; default is the 6-epoch pilot)")
     train(parser.parse_args())
 
 

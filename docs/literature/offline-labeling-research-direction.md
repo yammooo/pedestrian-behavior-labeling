@@ -2,6 +2,8 @@
 
 Reviewed **2026-10-13**. This records an evidence-based **recommendation**, not an execution-ready experiment or an established novelty claim. E001/E001b results, populations, splits and accepted policies are unchanged. [Research owner](../research.md) · [paper index](README.md) · [five-seed results](../../experiments/E001b-2d-bbox-contribution/results-review.md).
 
+**Follow-up 2026-11-09:** the [label-efficient transfer review](label-efficient-transfer.md) addresses the narrowed annotation/adaptation question after E002/E003 results. The recommendations and schedule below retain their October context; [current priorities](../research.md#primary-question-and-practical-endpoint) defer retrieval and complementary supervision.
+
 ## Recommendation and decision resolved
 
 Prioritize a **reproducible empirical study of offline behavior labeling under incomplete observations**, supported by an established multimodal reference. Preserve enough spatial information to test **one small complete-track-conditioned retrieval mechanism** if the reference exposes a relevant limitation. Keep heterogeneous supervision as a meaningful RQ2 experiment, conditional on a usable auxiliary source and remaining time; do not make a large fusion architecture, new foundation-model pretraining or a third dataset a prerequisite for the December deliverable.

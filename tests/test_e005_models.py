@@ -116,6 +116,37 @@ class E005ModelTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "full g-rgb-utonia"):
             build_model("g-rgb", PROFILE | {"branch_supervision": True})
 
+    def test_framewise_mlp_count_seed_and_independent_frames(self):
+        profile = PROFILE | {"temporal": "framewise-mlp"}
+        torch.manual_seed(41)
+        default = build_model("g-rgb-utonia", PROFILE).eval()
+        default_rng = torch.get_rng_state()
+        torch.manual_seed(41)
+        framewise = build_model("g-rgb-utonia", profile).eval()
+        self.assertTrue(torch.equal(torch.get_rng_state(), default_rng))
+        self.assertEqual(sum(p.numel() for p in default.temporal.parameters()), 198272)
+        self.assertEqual(sum(p.numel() for p in framewise.temporal.parameters()), 198275)
+        self.assertEqual(sum(p.numel() for p in framewise.parameters()), 782663)
+        self.assertEqual(framewise.profile["temporal"], "framewise-mlp")
+        for name, value in default.state_dict().items():
+            if not name.startswith("temporal."):
+                torch.testing.assert_close(framewise.state_dict()[name], value)
+
+        batch = batch_for("g-rgb-utonia")
+        model = build_model("g-rgb-utonia", profile).eval()
+        restored = build_model("g-rgb-utonia", profile).eval()
+        restored.load_state_dict(model.state_dict())
+        torch.testing.assert_close(restored(batch), model(batch))
+
+        frame = torch.randn(1, 3, 128)
+        valid = torch.tensor([[True, True, False]])
+        changed_context = frame.clone()
+        changed_context[:, (0, 2)] += 5.
+        expected = model.temporal(frame, valid)
+        actual = model.temporal(changed_context, valid)
+        torch.testing.assert_close(actual[:, 1], expected[:, 1])
+        self.assertTrue(torch.equal(actual[:, 2], torch.zeros_like(actual[:, 2])))
+
     def test_auxiliary_heads_tap_pre_dropout_and_isolate_gradients(self):
         model = build_model("g-rgb-utonia", PROFILE | {"branch_supervision": True}).train()
         batch = batch_for("g-rgb-utonia")

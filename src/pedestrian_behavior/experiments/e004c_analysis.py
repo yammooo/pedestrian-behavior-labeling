@@ -21,6 +21,8 @@ from pedestrian_behavior.experiments.e004a_analysis import (
 METHODS = ("head", "temporal-head", "target-only")
 ALL_METHODS = (*METHODS, "source")
 PLOTTED_TARGETS = (0.05, 0.10)
+PLANNED_BUDGETS = (25, 100, 1000)
+PLANNED_DRAWS = set(range(5))
 COLORS = {"head": "#345995", "temporal-head": "#d1495b", "target-only": "#00798c"}
 
 
@@ -62,6 +64,12 @@ def make_report(rows: list[dict], output: Path) -> dict:
     if not any(method != "source" for method, _ in grouped):
         raise ValueError("E004c report requires at least one target-fit row")
 
+    complete = all(
+        len(grouped.get((method, budget), [])) == len(PLANNED_DRAWS)
+        and {row.get("draw") for row in grouped[(method, budget)]} == PLANNED_DRAWS
+        for method in METHODS for budget in PLANNED_BUDGETS
+    )
+
     summary = []
     for (method, budget), group in sorted(grouped.items(), key=lambda item: (ALL_METHODS.index(item[0][0]), item[0][1])):
         source = method == "source"
@@ -99,17 +107,21 @@ def make_report(rows: list[dict], output: Path) -> dict:
 
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
-    caption = (_annotation_caption(rows)
-               + "\nFull comparison: five subset draws at fixed training seed 0; per-series n is saved. "
-                 "Validation groups have historical project exposure.")
+    budget_order = sorted({row["budget"] for row in summary if row["method"] != "source"})
+    state = ("Full comparison: five subset draws at fixed training seed 0."
+             if complete else "Provisional snapshot: completed fits only at fixed training seed 0; "
+                              "five subset draws per method and budget are planned.")
+    budget_order = "/".join(f"{budget:,}" for budget in budget_order)
+    caption = (_annotation_caption(rows) + f"\n{state}\nLegend n counts follow budget order {budget_order}."
+               "\nValidation groups have historical project exposure.")
     report = {"targets": list(ERROR_TARGETS), "class_names": list(CLASS_NAMES),
-              "summary": summary, "runs": runs, "caption": caption}
+              "summary": summary, "runs": runs, "caption": caption, "provisional": not complete}
     _json_dump(output / "budget-report.json", report)
     _write_summary_csv(output / "budget-summary.csv", summary)
     _write_run_csv(output / "budget-runs.csv", runs)
-    _plot_f1(summary, output, caption)
-    _plot_class_f1(summary, output, caption)
-    _plot_coverage(summary, output, caption)
+    _plot_f1(summary, output, caption, not complete)
+    _plot_class_f1(summary, output, caption, not complete)
+    _plot_coverage(summary, output, caption, not complete)
     return report
 
 
@@ -172,6 +184,10 @@ def _axes(ax, budgets, ylabel):
     ax.grid(alpha=0.2)
 
 
+def _series_label(rows):
+    return f"{rows[0]['method']} (n={'/'.join(str(row['n']) for row in rows)})"
+
+
 def _save_figure(plt, fig, output, name, caption, rect=(0, 0.16, 1, 1)):
     fig.tight_layout(rect=rect)
     fig.text(0.01, 0.01, caption, fontsize=7.5, va="bottom")
@@ -180,7 +196,7 @@ def _save_figure(plt, fig, output, name, caption, rect=(0, 0.16, 1, 1)):
     plt.close(fig)
 
 
-def _plot_f1(summary, output, caption):
+def _plot_f1(summary, output, caption, provisional):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -196,13 +212,13 @@ def _plot_f1(summary, output, caption):
         if rows:
             ax.errorbar([row["budget"] for row in rows], [row["macro_f1_mean"] * 100 for row in rows],
                         yerr=[(row["macro_f1_sd"] or 0) * 100 for row in rows], fmt="-o", capsize=3,
-                        color=COLORS[method], label=method)
-    ax.set_title("Assessment macro-F1 by target-label budget")
+                        color=COLORS[method], label=_series_label(rows))
+    ax.set_title(f"{'Provisional ' if provisional else ''}assessment macro-F1 by target-label budget")
     ax.legend(frameon=False)
     _save_figure(plt, fig, output, "budget-f1", caption)
 
 
-def _plot_class_f1(summary, output, caption):
+def _plot_class_f1(summary, output, caption, provisional):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -219,15 +235,15 @@ def _plot_class_f1(summary, output, caption):
             if rows:
                 ax.errorbar([row["budget"] for row in rows], [row["class_f1_mean"][index] * 100 for row in rows],
                             yerr=[(row["class_f1_sd"][index] or 0) * 100 for row in rows], fmt="-o", capsize=3,
-                            color=COLORS[method], label=method)
+                            color=COLORS[method], label=_series_label(rows))
         ax.set_title(name)
     handles, labels = axes.flat[0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.95), ncol=4, frameon=False)
-    fig.suptitle("Per-class assessment F1 by target-label budget", y=0.99)
+    fig.suptitle(f"{'Provisional ' if provisional else ''}per-class assessment F1 by target-label budget", y=0.99)
     _save_figure(plt, fig, output, "budget-class-f1", caption, rect=(0, 0.16, 1, 0.86))
 
 
-def _plot_coverage(summary, output, caption):
+def _plot_coverage(summary, output, caption, provisional):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -262,7 +278,8 @@ def _plot_coverage(summary, output, caption):
             ):
                 values = [np.nan if item[metric] is None else item[metric] * 100 for item in metrics]
                 deviations = [0 if item[sd_metric] is None else item[sd_metric] * 100 for item in metrics]
-                ax.errorbar(x, values, yerr=deviations, fmt="-", capsize=3, color=COLORS[method], label=method)
+                ax.errorbar(x, values, yerr=deviations, fmt="-", capsize=3, color=COLORS[method],
+                            label=_series_label(rows))
                 valid = [(budget, value, item) for budget, value, item in zip(x, values, metrics)
                          if math.isfinite(value)]
                 if valid:
@@ -274,8 +291,8 @@ def _plot_coverage(summary, output, caption):
         if label not in labels:
             handles.append(handle)
             labels.append(label)
-    fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.95), ncol=5, frameon=False)
-    fig.suptitle("Assessment automatic coverage and achieved error", y=0.99)
-    note = ("Hollow markers indicate at least one assessment overrun; error means exclude undefined empty-set cases. "
-            "1% and 20% targets are retained in the tables. Empirical calibration targets are not risk guarantees.")
+    fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.95), ncol=3, frameon=False)
+    fig.suptitle(f"{'Provisional ' if provisional else ''}assessment automatic coverage and achieved error", y=0.99)
+    note = ("Hollow markers flag assessment overruns; accepted-error means exclude undefined empty sets.\n"
+            "1% and 20% targets are in the tables; calibration targets are not risk guarantees.")
     _save_figure(plt, fig, output, "budget-coverage", caption + "\n" + note, rect=(0.08, 0.20, 1, 0.86))

@@ -175,7 +175,11 @@ def run_attempt(source, configuration, variant, output, device, smoke=False, *, 
         statistics = prepared["normalization"]
         config = prepared["config"] | {"source": source, "configuration": configuration, "variant": variant,
                   "classes": classes, "settings": settings, "determinism": deterministic,
-                  "device": str(device), "kind": status["kind"], "smoke_limits": {"epochs": 1, "training_batches": 2, "validation_batches": 1, "held_out_tests": False} if smoke else None}
+                  "device": str(device), "kind": status["kind"],
+                  "smoke_limits": {"epochs": 1, "training_batches": prepared.get("smoke_training_batches", 2),
+                                   "validation_batches": 1, "held_out_tests": False} if smoke else None}
+        if "evaluation_checkpoint" in prepared:
+            config["post_training_evaluation_checkpoint"] = prepared["evaluation_checkpoint"]
         if "smoke_limits" in prepared:
             config["smoke_limits"] = prepared["smoke_limits"]
         write_json(output/"config.json", config)
@@ -202,7 +206,7 @@ def run_attempt(source, configuration, variant, output, device, smoke=False, *, 
         # The same training loader survives every epoch; smoke only restricts iteration.
         class SmokeBatches:
             def __iter__(self):
-                return islice(training, 2)
+                return islice(training, prepared.get("smoke_training_batches", 2))
 
             def microbatches(self, indices):
                 return training.microbatches(indices)
@@ -286,11 +290,16 @@ def run_attempt(source, configuration, variant, output, device, smoke=False, *, 
                      initial_candidate=prepared.get("initial_candidate", False),
                      **({"checkpoint_callback": prepared["checkpoint_callback"]}
                         if "checkpoint_callback" in prepared else {}))
-        selected = reload_checkpoint(output/"best.pt", model, device)
+        evaluation_checkpoint = prepared.get("evaluation_checkpoint", "best.pt")
+        selected = reload_checkpoint(output/evaluation_checkpoint, model, device)
         evaluations = {}
         evaluation_splits = prepared.get("evaluation_splits", [(d, "validation-smoke" if smoke else "test") for d in ([source] if smoke else list(prepared["datasets"]))])
         for d, split in evaluation_splits:
-            destination = output/(d+"-"+split)
+            if evaluation_checkpoint != "best.pt" and split.startswith("validation"):
+                suffix = "-smoke" if smoke else ""
+                destination = output/(Path(evaluation_checkpoint).stem + "-validation" + suffix)
+            else:
+                destination = output/(d+"-"+split)
             destination.mkdir()
             if split.startswith("validation") and d == source:
                 tracks = validation_predictions(model)
@@ -315,12 +324,17 @@ def run_attempt(source, configuration, variant, output, device, smoke=False, *, 
         if "post_evaluation" in prepared:
             prepared["post_evaluation"](model, evaluations, fitted, output, device, run)
         history = fitted["history"]
-        provenance.update(selection=fitted["selection"], stopping_reason=fitted["stopping_reason"],
+        selection = selected.get("selection", fitted["selection"])
+        provenance.update(selection=selection, stopping_reason=fitted["stopping_reason"],
             completed_epochs=sum(r["epoch"] > 0 for r in history),
             exposure={k: sum(r[k] for r in history) for k in ("optimizer_steps", "processed_tracks", "context_slots", "gt_slots", "padding_slots", "batch_slots")},
             selected_checkpoint_epoch=selected["epoch"])
+        if evaluation_checkpoint != "best.pt":
+            provenance["fit_selection"] = fitted["selection"]
+            provenance["evaluation_checkpoint"] = {"file": evaluation_checkpoint, "epoch": selected["epoch"],
+                                                    "sha256": checksum(output/evaluation_checkpoint)}
         provenance["exposure"]["padding_fraction"] = provenance["exposure"]["padding_slots"]/provenance["exposure"]["batch_slots"]
-        plot_paths = plots(output/"plots", history, fitted["selection"], evaluations, classes)
+        plot_paths = plots(output/"plots", history, selection, evaluations, classes)
         provenance["elapsed_seconds"] = time.monotonic()-started
         provenance["peak_cuda_allocated_bytes"] = torch.cuda.max_memory_allocated(device) if device.type == "cuda" else None
         write_json(output/"provenance.json", provenance)

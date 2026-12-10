@@ -19,7 +19,7 @@ from pedestrian_behavior.experiments import e003b_run, e004a_analysis, e004a_run
 from pedestrian_behavior.experiments.e006c_head import (
     AUDIT, DATASET, DEFAULT_SUBSET_PLAN, E006B_RUN, DRAWS, EXPECTED,
     _check_audit, _extract, _load_models, _load_saved_subset_plan, _metric_tracks,
-    _split_records,
+    _split_records, SMOKE_SEQUENCES,
 )
 from pedestrian_behavior.models.e005 import build_model
 from pedestrian_behavior.training import seed_run
@@ -322,11 +322,11 @@ def run(args):
         encoded, tiny_sweeps = _extract(args, cal_groups, assessment_groups, models, probe, tiny_path,
                                         smoke=args.smoke)
         if args.smoke:
-            sequences = ("train/0067", "train/0158", "train/0339")
-            fit_groups = [group for group in cal_groups if sequences[0] in group]
-            dev_groups = [group for group in cal_groups if sequences[1] in group]
-            assessment_groups = [group for group in cal_groups if sequences[2] in group]
-            if any(len(group) != 1 for group in fit_groups + dev_groups + assessment_groups):
+            fit_groups = [group for group in cal_groups if SMOKE_SEQUENCES[0] in group]
+            dev_groups = [group for group in cal_groups if SMOKE_SEQUENCES[1] in group]
+            assessment_groups = [group for group in cal_groups if SMOKE_SEQUENCES[2] in group]
+            smoke_groups = (fit_groups, dev_groups, assessment_groups)
+            if any(len(groups) != 1 or len(groups[0]) != 1 for groups in smoke_groups):
                 raise ValueError("E006c smoke sequences must remain separate timestamp groups")
         split_results = _split_records(encoded,
             [sequence for group in fit_groups for sequence in group],

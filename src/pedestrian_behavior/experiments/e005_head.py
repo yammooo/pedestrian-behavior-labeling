@@ -104,7 +104,7 @@ def run(output, cache, device="cpu", *, smoke=False):
         development, assessment = _split_validation(validation)
         plan = _plan(training, development, assessment, source_sha, smoke=smoke)
         write_json(output / "subset-plans.json", plan)
-        print("E005 ROAD head budgets: evaluating the zero-fitting-label anchor", flush=True)
+        print("Evaluating the E005 ROAD zero-fitting-label anchor", flush=True)
         results = [e004a_run._evaluate_zero(output, cache, development, assessment, plan, True, "E005")]
         training_by_locator = {row["locator"]: row for row in training}
         for index, row in enumerate(plan["runs"], start=1):

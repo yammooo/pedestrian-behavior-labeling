@@ -44,6 +44,8 @@ class E004cAnalysisTest(unittest.TestCase):
             output = Path(temp)
             report = make_report(rows, output)
 
+            self.assertTrue(report["provisional"])
+            self.assertIn("Provisional snapshot", report["caption"])
             head = next(row for row in report["summary"] if row["method"] == "head")
             self.assertEqual(head["n"], 5)
             self.assertAlmostEqual(head["macro_f1_mean"], np.mean([0.4 + draw / 100 for draw in range(5)]))

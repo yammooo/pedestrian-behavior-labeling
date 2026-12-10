@@ -65,6 +65,8 @@ At threshold 0.95, three predictions are accepted: coverage 60%, observed accept
 
 E004 owns common comparison/accounting and coverage concepts. [E004a](../E004a-head-label-budget/README.md) owns the first head-only protocol. E004a is implemented over the existing frozen features; no source-model training, test preparation or encoder changes are included. Both 46-fit E004a pilots are complete. E004b is complete; its minimum class-support floor gives no consistent mean F1 gain under privileged GT-informed sampling. No new comparison was launched by the results review.
 
+The [E005 head-budget follow-up](../E005-spatial-representations/head-adaptation.md) applies the E004a protocol to the upgraded single-source models and preserves the matched ROAD-to-LOKI track draws.
+
 On 2026-11-12 the user assigned E004 to label efficiency. The earlier unexecuted E004 complementary-supervision reservation is superseded; that idea remains deferred in [research history](../../docs/research.md#tentative-experiment-direction). No past run or result was renamed.
 
 

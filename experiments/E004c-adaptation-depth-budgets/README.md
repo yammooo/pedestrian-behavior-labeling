@@ -86,3 +86,35 @@ Target-only subset normalization took 1.40 s. The development timing averages tw
 At that measured target-only rate, **1,500 updates plus 15 later development checks is about 2.6 hours** after the final strict improvement, excluding setup/final prediction and earlier training. Applying that same rate to all 15 target-only fits would be roughly 39 hours, but smaller budgets have different effective batch sizes and lengths, and every strict improvement extends training. With no update ceiling this is a scale estimate, not a queue completion guarantee.
 
 [Local smoke status](../../outputs/experiments/E004c/acceptance/20261116-135541-286473Z-smoke/status.json) · [protected inputs](../../outputs/experiments/E004c/acceptance/20261116-135541-286473Z-smoke/protected.json) · [temporal evidence](../../outputs/experiments/E004c/acceptance/20261116-135541-286473Z-smoke/temporal-head-n1000-d00/selected-metrics.json) · [target-only evidence](../../outputs/experiments/E004c/acceptance/20261116-135541-286473Z-smoke/target-only-n1000-d00/selected-metrics.json). Full smoke checkpoints/predictions remain on Aalto; only small numerical evidence was collected locally.
+
+## Provisional results (2026-11-17)
+
+The latest full Aalto attempt, `20261116-140454-887699Z`, is **incomplete** with no reported failures. All 15 temporal+head fits and the E004a head references are complete. Target-only has d00 complete at 25/100/1,000 tracks; d01 complete at 25/100 but incomplete at 1,000; d02–d04 have not started. Available target-only draw counts are therefore **2 / 2 / 1**, in budget order. Held-out tests remain closed.
+
+Assessment macro-F1 (%) is mean ± sample SD across the completed draws; singleton results have no SD.
+
+| Fitting tracks | Head only (E004a) | Temporal + head | Target only |
+|---:|---:|---:|---:|
+| 25 | 50.52 ± 2.14 (n=5) | 50.92 ± 1.55 (n=5) | 26.88 ± 1.74 (n=2) |
+| 100 | 52.31 ± 3.03 (n=5) | 52.91 ± 2.57 (n=5) | 38.99 ± 3.30 (n=2) |
+| 1,000 | 56.84 ± 1.25 (n=5) | 58.89 ± 1.07 (n=5) | 62.11 (d00, n=1; no SD) |
+
+Temporal+head is only 0.40 / 0.60 / 2.05 percentage points above the head reference across these budgets. Target-only is much lower in its two completed low-budget draws. Its only 1,000-track result, d00, exceeds temporal+head d00 (57.43%) and head d00 (55.62%); this paired result is descriptive until the remaining target-only draws finish.
+
+At the **5% calibration-error target**, each cell gives assessment coverage / achieved assessment error, followed by the number of completed fits exceeding 5%:
+
+| Method | 25 tracks | 100 tracks | 1,000 tracks |
+|---|---:|---:|---:|
+| Head only (E004a) | 25.66% / 7.98% (5/5) | 34.06% / 8.99% (5/5) | 57.51% / 10.69% (5/5) |
+| Temporal + head | 26.03% / 8.01% (5/5) | 26.68% / 5.98% (4/5) | 54.19% / 8.97% (5/5) |
+| Target only | 0.07% / 29.35% (2/2) | 0.15% / 6.14% (1/2) | 43.32% / 8.90% (1/1) |
+
+Target-only accepts less than 0.2% at 25 and 100 tracks under this rule, so those high errors describe tiny accepted sets and do not indicate useful automation. At 1,000 tracks, both target-only and temporal+head d00 exceed the calibration target on assessment. These empirical cutoffs do not provide a risk guarantee.
+
+![Provisional assessment macro-F1](../../outputs/experiments/E004c/provisional/20261116-140454-887699Z/report/budget-f1.png) ([SVG](../../outputs/experiments/E004c/provisional/20261116-140454-887699Z/report/budget-f1.svg))
+
+![Provisional per-class assessment F1](../../outputs/experiments/E004c/provisional/20261116-140454-887699Z/report/budget-class-f1.png) ([SVG](../../outputs/experiments/E004c/provisional/20261116-140454-887699Z/report/budget-class-f1.svg))
+
+![Provisional assessment coverage and achieved error](../../outputs/experiments/E004c/provisional/20261116-140454-887699Z/report/budget-coverage.png) ([SVG](../../outputs/experiments/E004c/provisional/20261116-140454-887699Z/report/budget-coverage.svg))
+
+Numerical snapshot: [run status](../../outputs/experiments/E004c/provisional/20261116-140454-887699Z/status.json), [completed result rows](../../outputs/experiments/E004c/provisional/20261116-140454-887699Z/results.json), [report JSON](../../outputs/experiments/E004c/provisional/20261116-140454-887699Z/report/budget-report.json), and [summary CSV](../../outputs/experiments/E004c/provisional/20261116-140454-887699Z/report/budget-summary.csv). Figures label each method's available draw count in 25/100/1,000-budget order; the target-only singleton has no SD bar.

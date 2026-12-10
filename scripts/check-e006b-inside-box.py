@@ -58,7 +58,6 @@ def _prediction_rows(model, batches, device):
             if len(levels) != 2:
                 raise ValueError("Expected E005 stage3/stage5 token lists")
             changed_levels = []
-            frame_has_inside = []
             for level_index, frames in enumerate(levels):
                 width = (77, 221)[level_index]
                 copied = []
@@ -82,7 +81,6 @@ def _prediction_rows(model, batches, device):
                     frame = i * max_length + j
                     flags.append(any(bool(level[frame].numel() and (level[frame][:, -1] > 0).any())
                                      for level in levels))
-                frame_has_inside.append(flags)
                 accepted = batch["gt_valid"][i, :length].tolist()
                 totals["gt_frames_with_inside_token"] += sum(ok and flag for ok, flag in zip(accepted, flags))
                 totals["gt_tracks_with_inside_token"] += int(any(ok and flag for ok, flag in zip(accepted, flags)))
@@ -192,7 +190,10 @@ def run(args):
         batches = prepared["batches"](dataset, seed=config["settings"]["seed"])
         current, zero, cue_counts = _prediction_rows(model, batches, torch.device(args.device))
         _attach_evaluation_metadata(current, prepared)
-        _attach_evaluation_metadata(zero, prepared)
+        current_by_id = {row["locator"]: row for row in current}
+        for row in zero:
+            original = current_by_id[row["locator"]]
+            row["conditions"], row["source_flags"] = original["conditions"], original["source_flags"]
 
         saved_predictions = load_predictions(run / "road-waymo-validation" / "predictions.npz")
         saved_metrics = json.loads((run / "road-waymo-validation" / "metrics.json").read_text())

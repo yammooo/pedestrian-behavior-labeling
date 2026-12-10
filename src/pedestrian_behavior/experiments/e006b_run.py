@@ -222,6 +222,20 @@ def run(args):
         if not args.smoke and dict(classes_seen) != assessment["nominal_5Hz_class_frames"]:
             raise ValueError(f"Assessment class support differs from frozen audit: {dict(classes_seen)}")
 
+        reference = predictions["road-waymo"]
+        for source, rows in predictions.items():
+            if len(rows) != len(reference):
+                raise ValueError(f"Prediction population differs across models: {source}")
+            for row, expected_row in zip(rows, reference, strict=True):
+                if (row["locator"] != expected_row["locator"]
+                        or row["group"] != expected_row["group"]
+                        or row["frame_indices"] != expected_row["frame_indices"]
+                        or not np.array_equal(row["targets"], expected_row["targets"])
+                        or not np.array_equal(row["gt_valid"], expected_row["gt_valid"])
+                        or any(not np.array_equal(row["source_flags"][flag], expected_row["source_flags"][flag])
+                               for flag in ("rgb_valid", "lidar_valid"))):
+                    raise ValueError(f"Model prediction populations differ at {source}/{row['locator']}")
+
         metric_results = {}
         for source, rows in predictions.items():
             metric = prediction_metrics(rows, 4)

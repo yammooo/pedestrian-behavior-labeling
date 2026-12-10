@@ -25,6 +25,7 @@ from .run import run_attempt
 
 
 SOURCE, VARIANT = "loki", "bilstm-96"
+FRAMEWISE_VARIANT = "framewise-mlp"
 DEFAULT_ARM = "g-rgb-utonia"
 DEFAULT_CACHE = Path("experiments/E005/loki-cache-full-20261117")
 PROFILE = {"frame_chunk": 2, "frame_tokens": 65_536, "ordinary_tokens": 65_536}
@@ -232,6 +233,17 @@ def _joint_cache_paths(args, root):
     return {"loki": loki, "road-waymo": args.road_cache}
 
 
+def _smoke_options(smoke, source):
+    if not smoke:
+        return {}
+    if source == "joint":
+        raise ValueError("E005 smoke is limited to single-source runs")
+    return {"supports_smoke": True, "kind": "gpu-smoke", "wandb_mode": "offline",
+            "smoke_training_batches": 1,
+            "smoke_limits": {"epochs": 1, "training_batches": 1, "validation_batches": 1,
+                             "held_out_tests": False}}
+
+
 def _joint_assembly(args, *, allow_partial=False):
     root = args.outputs_root.resolve()
     cache_paths = _joint_cache_paths(args, root)
@@ -297,7 +309,6 @@ def _joint_assembly(args, *, allow_partial=False):
         workers = winner["workers"]
         if not isinstance(profile, dict) or max_tracks < 1 or workers < 1:
             raise ValueError("Invalid selected joint training profile")
-
     warmup = SETTINGS["warmup_epochs"] * math.ceil(len(training) / (2 * 32))
 
     def batches(dataset, training=False, seed=0):
@@ -352,10 +363,16 @@ def _joint_assembly(args, *, allow_partial=False):
     }
 
 
-def assembly(args, *, allow_partial=False):
+def assembly(args, *, allow_partial=False, smoke=False):
     root = args.outputs_root.resolve()
     source = getattr(args, "source", SOURCE)
     branch_supervision = getattr(args, "branch_supervision", False)
+    temporal = getattr(args, "temporal", VARIANT)
+    if temporal not in e005.TEMPORAL_BLOCKS:
+        raise ValueError(f"Unknown E005 temporal block: {temporal}")
+    if temporal == FRAMEWISE_VARIANT and (source not in ("loki", "road-waymo")
+                                         or args.arm != DEFAULT_ARM or branch_supervision):
+        raise ValueError("E005d framewise MLP requires a single-source full g-rgb-utonia run without branch supervision")
     if branch_supervision and (source == "joint" or args.arm != DEFAULT_ARM):
         raise ValueError("Branch supervision requires single-source g-rgb-utonia training")
     if source == "joint":
@@ -391,6 +408,8 @@ def assembly(args, *, allow_partial=False):
         profile = AALTO_ROAD_FAST_PROFILE
     if branch_supervision:
         profile = profile | {"branch_supervision": True}
+    if temporal == FRAMEWISE_VARIANT:
+        profile = profile | {"temporal": temporal}
     max_tracks = AALTO_FAST_TRACKS if fast else 1 if lidar else 4
     workers = AALTO_FAST_READERS if fast else 1
     warmup = SETTINGS["warmup_epochs"] * ((len(datasets["training"]) + 63) // 64)
@@ -407,7 +426,7 @@ def assembly(args, *, allow_partial=False):
                               if flag in track["source_flags"]}, flags
 
     return {
-        "config": {"experiment": "E005", "arm": args.arm, "architecture": VARIANT,
+        "config": {"experiment": "E005", "arm": args.arm, "architecture": temporal,
                    "geometry": "E001b-native-geometry", "profile": profile, "warmup_updates": warmup,
                    "execution_profile": "aalto-fast" if fast else "original",
                    "allocator_cap_bytes": getattr(args, "allocator_cap_bytes", None),
@@ -426,6 +445,8 @@ def assembly(args, *, allow_partial=False):
         "evaluation_splits": [(source, "validation")], "conditions": conditions,
         "kind": "exploratory-source-validation", "log_learning_rate": True,
         "checkpoint_callback": _best_ce_checkpoint(), "close": cache.close,
+        **({"evaluation_checkpoint": "best-ce.pt"} if temporal == FRAMEWISE_VARIANT else {}),
+        **_smoke_options(smoke, source),
         **({"run_name": f"E005-{args.output.name}"} if branch_supervision else {}),
     }
 
@@ -446,8 +467,10 @@ def run(args):
         args.allocator_cap_bytes = enable_aalto_fast(args.arm, args.device)
     torch.set_num_threads(2)
     epochs = getattr(args, "epochs", SETTINGS["epochs"])
-    return run_attempt(source, args.arm, VARIANT, output, args.device,
-                       settings=SETTINGS | {"epochs": epochs}, assemble=lambda *_: assembly(args),
+    temporal = getattr(args, "temporal", VARIANT)
+    return run_attempt(source, args.arm, temporal, output, args.device, smoke=getattr(args, "smoke", False),
+                       settings=SETTINGS | {"epochs": epochs},
+                       assemble=lambda *_: assembly(args, smoke=getattr(args, "smoke", False)),
                        classes=CLASSES, axes=axes(args.arm))
 
 
@@ -462,8 +485,12 @@ def main():
     parser.add_argument("--road-cache", type=Path, help="Completed ROAD cache for joint training")
     parser.add_argument("--joint-profile", type=Path, help="Completed joint training calibration JSON")
     parser.add_argument("--epochs", type=int, default=SETTINGS["epochs"], help="Maximum training epochs")
+    parser.add_argument("--temporal", choices=e005.TEMPORAL_BLOCKS, default=VARIANT,
+                        help="Temporal block (framewise-mlp is the E005d capacity control)")
     parser.add_argument("--aalto-fast", action=argparse.BooleanOptionalAction,
                         help="Use the calibrated profile (default for Utonia arms on the RTX 4080 Laptop GPU)")
     parser.add_argument("--branch-supervision", action="store_true", help="Add RGB and LiDAR auxiliary CE during training")
+    parser.add_argument("--smoke", action="store_true",
+                        help="Real-cache one-update CUDA smoke: fit, save/reload best checkpoint, and score one validation batch")
     parser.add_argument("--output", type=Path, required=True)
     run(parser.parse_args())

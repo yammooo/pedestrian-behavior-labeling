@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Euro-PVI annotation pilot</title>
+  <style>
+    :root{
+      color-scheme:dark;
+      --bg:#11151b;
+      --panel:#1a2029;
+      --line:#343e4c;
+      --text:#e6ebf2;
+      --muted:#aab5c4;
+      --accent:#8dc6ff;
+      --cross:#ec7063;
+      --other:#55b99b;
+      --empty:#4a5360}
+      *{
+        box-sizing:border-box}
+        body{
+          margin:0;
+          background:var(--bg);
+          color:var(--text);
+          font:16px/1.45 system-ui,sans-serif}
+          main{
+            max-width:1280px;
+            margin:auto;
+            padding:22px}
+            h1{
+              font-size:22px;
+              margin:0}
+              p{
+                margin:8px 0;
+                color:var(--muted)}
+                button{
+                  background:#293546;
+                  color:var(--text);
+                  border:1px solid #49566a;
+                  border-radius:6px;
+                  padding:9px 13px;
+                  font:inherit;
+                  cursor:pointer}
+                  button:hover:not(:disabled){
+                    background:#354760}
+                    button:disabled{
+                      opacity:.45;
+                      cursor:not-allowed}
+                      button.primary{
+                        background:#2769a4;
+                        border-color:#4194d5}
+                        .top{
+                          display:flex;
+                          align-items:center;
+                          justify-content:space-between;
+                          margin-bottom:16px}
+                          .panel{
+                            background:var(--panel);
+                            border:1px solid var(--line);
+                            border-radius:10px;
+                            padding:16px;
+                            margin:12px 0}
+                            .row{
+                              display:flex;
+                              align-items:center;
+                              gap:8px;
+                              flex-wrap:wrap}
+                              .muted{
+                                color:var(--muted);
+                                font-size:14px}
+                                .progress{
+                                  font-variant-numeric:tabular-nums;
+                                  color:var(--muted)}
+                                  #error:empty{
+                                    display:none}
+                                    #welcome,#paused,#done{
+                                      min-height:320px;
+                                      display:grid;
+                                      align-content:center;
+                                      justify-items:center;
+                                      text-align:center;
+                                      gap:12px}
+                                      #work[hidden],#welcome[hidden],#paused[hidden],#done[hidden]{
+                                        display:none}
+                                        .controls{
+                                          display:flex;
+                                          gap:8px;
+                                          align-items:center;
+                                          flex-wrap:wrap;
+                                          margin:12px 0}
+                                          .controls input[type=range]{
+                                            flex:1;
+                                            min-width:220px}
+                                            .timeline-wrap{
+                                              overflow-x:auto}
+                                              .timeline{
+                                                display:flex;
+                                                min-width:560px;
+                                                height:52px;
+                                                position:relative;
+                                                touch-action:none;
+                                                user-select:none;
+                                                border:1px solid #707b89;
+                                                border-radius:5px;
+                                                overflow:hidden}
+                                                .slot{
+                                                  flex:1;
+                                                  min-width:2px;
+                                                  cursor:crosshair;
+                                                  border-right:1px solid #11151b}
+                                                  .slot.other{
+                                                    background:var(--other)}
+                                                    .slot.cross{
+                                                      background:var(--cross)}
+                                                      .slot.blank{
+                                                        background:var(--empty)}
+                                                        .slot.selected{
+                                                          outline:2px solid white;
+                                                          outline-offset:-2px;
+                                                          filter:brightness(1.35)}
+                                                          .playhead{
+                                                            position:absolute;
+                                                            top:0;
+                                                            bottom:0;
+                                                            width:2px;
+                                                            background:#fff;
+                                                            pointer-events:none}
+                                                            .legend{
+                                                              display:flex;
+                                                              gap:16px;
+                                                              font-size:13px;
+                                                              color:var(--muted);
+                                                              margin:9px 0}
+                                                              .dot{
+                                                                display:inline-block;
+                                                                width:11px;
+                                                                height:11px;
+                                                                border-radius:2px;
+                                                                vertical-align:-1px;
+                                                                margin-right:5px}
+                                                                .actions{
+                                                                  display:flex;
+                                                                  gap:8px;
+                                                                  flex-wrap:wrap;
+                                                                  margin-top:12px}
+                                                                  .status{
+                                                                    min-height:22px;
+                                                                    color:var(--muted)}
+                                                                    .error{
+                                                                      color:#ff9e94}
+                                                                      .timer{
+                                                                        font-variant-numeric:tabular-nums;
+                                                                        font-weight:600}
+                                                                        .screen-reader{
+                                                                          position:absolute;
+                                                                          width:1px;
+                                                                          height:1px;
+                                                                          padding:0;
+                                                                          margin:-1px;
+                                                                          overflow:hidden;
+                                                                          clip:rect(0,0,0,0);
+                                                                          white-space:nowrap;
+                                                                          border:0}
+                                                                          @media(max-width:760px){
+                                                                            main{
+                                                                              padding:10px}
+                                                                              .top{
+                                                                                align-items:flex-start;
+                                                                                gap:10px;
+                                                                                flex-direction:column}
+                                                                              }
+  </style>
+</head>
+<body>
+<main>
+  <header class="top"><div><h1>Euro-PVI crossing annotation</h1><p id="intro">Label the pedestrian as Crossing or Not crossing across the full track.</p></div><div class="progress" id="progress"></div></header>
+  <p id="error" class="status error" role="alert"></p>
+  <section id="welcome" class="panel">
+    <h2 id="welcome-title">Ready when you are</h2>
+    <p id="welcome-copy">Open the next track when you are ready. Time starts when its video is ready.</p>
+    <p class="muted" style="max-width:620px">Mark Crossing from the first foot on the road until both feet are back on the pavement. A mid-crossing pause stays Crossing. Waiting at the curb and walking along the road count as Not crossing.</p>
+    <button class="primary" id="open" disabled>Open track</button><button id="refresh">Refresh</button>
+  </section>
+  <section id="paused" class="panel" hidden><h2>Paused</h2><p>The track and its labels are hidden. Resume when you are ready.</p><button class="primary" id="resume">Resume track</button></section>
+  <section id="done" class="panel" hidden><h2>Study complete</h2><p>Your annotations have been saved.</p></section>
+  <section id="work" hidden>
+    <div class="panel">
+      <video id="video" playsinline preload="auto" aria-label="Synchronized RGB scene, target crop, and LiDAR view"
+             style="display:block;width:100%;max-height:48vh;background:#090b0f;border-radius:6px"></video>
+      <div class="controls"><button id="play">Play</button><button id="back" aria-label="Previous timestep">−0.2 s</button><button id="forward" aria-label="Next timestep">+0.2 s</button><label class="screen-reader" for="seek">Track position</label><input id="seek" type="range" min="0" max="0" value="0"><span id="clock" class="timer">0.0 s</span><span id="elapsed" class="timer"></span></div>
+    </div>
+    <div class="panel">
+      <div class="row"><strong>Timeline</strong><span class="muted">Drag across a range, or set its start and end at the current frame.</span></div>
+      <div class="legend"><span><i class="dot" style="background:var(--cross)"></i>Crossing</span><span><i class="dot" style="background:var(--other)"></i>Not crossing</span><span><i class="dot" style="background:var(--empty)"></i>Blank</span></div>
+      <div class="timeline-wrap"><div id="timeline" class="timeline" role="group" aria-label="Track timeline"></div></div>
+      <div class="controls"><button id="range-start">Set range start at playhead</button><button id="range-end">Set range end at playhead</button><span id="selection" class="muted">No range selected</span></div>
+      <div class="actions"><button id="cross">Mark range Crossing</button><button id="other">Mark range Not crossing</button><button id="fill">Fill blank intervals as Not crossing</button><button id="pause-study">Pause study</button><button id="submit" class="primary">Submit finished timeline</button></div>
+      <p id="status" class="status" aria-live="polite"></p>
+    </div>
+  </section>
+</main>
+<script src="/annotation_pilot.js"></script>
+</body>
+</html>

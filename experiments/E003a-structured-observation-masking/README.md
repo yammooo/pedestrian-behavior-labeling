@@ -149,6 +149,19 @@ Each cell is track-weighted four-class macro-F1 (%) / mean track CE at the sourc
 
 Natural transfer CE improves in both directions:1.192 vs1.257 for ROAD→LOKI and1.271 vs1.349 for LOKI→ROAD. This does not translate into consistent transfer F1 gains; LOKI’s source-F1 gain is also much larger than its transfer gain. Both validation populations informed development, so these are target-informed exploratory results. No test set was accessed.
 
+### Coverage replay on opposite validation (2026-11-25)
+
+Replay the saved logits for the two masked Transformer checkpoints and their E002d controls. Use max softmax with the existing recording-grouped calibration/assessment partitions (930/931 LOKI tracks from E004a and 418/692 ROAD tracks from E005). Each pair has identical tracks, labels and masks. Choose each cutoff at 5% calibration error and apply it unchanged to assessment. For matched coverage, take the first assessment cutoff reaching the stated coverage with ties kept. All rates use the original track weights.
+
+| Transfer | Structured masking | Assessment coverage / error at 5% calibration target | Error at 30% coverage | Error at 60% coverage |
+|---|---|---:|---:|---:|
+| ROAD → LOKI | Off | 0.40% / 1.69% | 33.23% | 43.66% |
+| ROAD → LOKI | On | 0.90% / 11.05% | 22.18% | 32.13% |
+| LOKI → ROAD | Off | 0.07% / 0.00% | 14.63% | 22.08% |
+| LOKI → ROAD | On | 0.00% / undefined | 14.46% | 22.98% |
+
+Masking improves the ranking of ROAD → LOKI predictions at matched coverage even though full-validation macro-F1 falls. For LOKI → ROAD, the matched-coverage errors change little. The 5% rule accepts less than 1% of the assessment weight in every case. These single-seed results describe the earlier Transformer and its ROAD/LOKI transfer, with direct heads. [Saved-prediction replay](../../outputs/experiments/E003a/coverage-replay-20261125/summary.json).
+
 **Missing-RGB error check (2026-11-11):** on identical LOKI validation timesteps, the ROAD-trained masked model reduces the track-weighted fraction of **GT Moving predicted Stopped** from 37.9% to 18.4% when RGB is unavailable. With RGB available, it changes 10.0%→11.0%. The missing/available cohorts contain 22,756/14,654 GT Moving frames; saved GT and RGB flags match between models. Overall class F1 improves for Moving (67.47%→70.81%) and Stopped (32.29%→43.54%), but Waiting to cross falls 45.75%→10.49% and Crossing falls 40.47%→36.20%. Thus one availability-associated error decreases despite lower overall transfer F1. This supports a specific robustness improvement, not a causal explanation of transfer or a general masking benefit. [Numerical evidence and native-inspection cases](../../outputs/experiments/E002/transfer-confusion-diagnostic-20261111/inspection-cases-and-masking.json); no new inference or training.
 
 ### Paired ROAD→LOKI failure audit (2026-11-11)

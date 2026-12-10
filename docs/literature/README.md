@@ -1,8 +1,8 @@
 # Literature and contribution comparison
 
-Updated **2026-11-02**; ModDrop/ActionMAE masking follow-up added. Earlier source and encoder checks retain their own review dates. The [focused review and direction recommendation](offline-labeling-research-direction.md) owns the closest-work comparison, architecture tradeoffs, encoder/access checks and ranked contribution hypotheses. Eight close papers received deeper protocol reviews; additional shorter notes resolve specific mechanism, pretraining, supervision and reliability questions. The [PTv3 follow-up](papers/ptv3.md#concrete-outdoor-checkpoint-follow-up-2026-10-15) verifies concrete outdoor files/configs; [Utonia's training mixtures](papers/utonia.md#verified-pretraining-partitions-2026-10-15) include official held-out partitions. No novelty, state-of-the-art or reproduction claim. Dataset notes continue to own native facts and release findings.
+Updated **2026-11-27**. The [Search Journey screen](search-journey-review.md) compares current-state recognition, crossing anticipation and automatic labeling, with implications for binary evaluation and selective coverage. The [label-efficient transfer review](label-efficient-transfer.md) covers annotation budgets and adaptation depth. The [task/architecture review](offline-labeling-research-direction.md) owns the earlier closest-work comparison, architecture tradeoffs, encoder/access checks and contribution hypotheses. The [PTv3 follow-up](papers/ptv3.md#concrete-outdoor-checkpoint-follow-up-2026-10-15) verifies concrete outdoor files/configs. [Utonia's training mixtures](papers/utonia.md#verified-pretraining-partitions-2026-10-15) include official held-out partitions. Dataset notes own native facts and release findings.
 
-**Recommended direction:** empirical offline-labeling study + established multimodal reference; one conditional complete-track-conditioned retrieval or complementary-supervision comparison. A Transformer replacement and joint raw RGB/4D architecture are not prerequisites. [Current research roadmap](../research.md#tentative-experiment-direction).
+**Current direction:** [target-label efficiency and adaptation depth](../research.md#primary-question-and-practical-endpoint), using the established multimodal reference, with bounded automatic-label coverage afterward. The [new comparison](label-efficient-transfer.md#decision) supports an empirical study, not a claim that head/temporal adaptation or few-label transfer is a new method. The October retrieval/supervision recommendations remain historical; those branches are deferred.
 
 ## Paper reviews
 
@@ -10,6 +10,19 @@ Individual paper notes live in `papers/`; cross-paper reviews remain in this dir
 
 | Paper | What the note resolves |
 |---|---|
+| [TAMT, CVPR2025](papers/tamt.md) | Temporal adaptation; target-base labels are additional to novel-class support shots |
+| [CDFSL-V, ICCV2023](papers/cdfsl-v.md) | Target-unlabeled pretraining/curriculum before few-shot clip classification |
+| [MMF-TAS, ICCV2025](papers/mmf-tas.md) | Dense video/text novel-task support, cross-dataset transfer and boundary effects |
+| [SSTDA, CVPR2020](papers/sstda.md) | Transductive subject transfer; reduced source frame labels are not target scenario budgets |
+| [LP / FT / LP-FT, ICLR2022](papers/lp-ft.md) | Adaptation depth/head initialization; OOD test differs from our target-held-out setting |
+| [Cross-dataset crossing, IV 2022](papers/cross-dataset-crossing.md) | Pedestrian transfer and calibration without matched target-label learning curves |
+| [Pedestrian Action Prediction benchmark, WACV 2021](papers/pedestrian-action-benchmark.md) | Standard future-crossing protocol and population effects on headline scores |
+| [PedFormer, ICRA 2023](papers/pedformer.md) | Motion-conditioned scene attention and gated multitask prediction |
+| [STIP, RA-L 2020](papers/stip.md) | Target-specific versus road-region prediction with spatiotemporal scene graphs |
+| [Looking Ahead, WACV 2020](papers/looking-ahead.md) | Anticipation from generated future frames |
+| [Agreeing to Cross, IV 2017](papers/agreeing-to-cross.md) | Human-coded attention and context cues around crossings |
+| [PedX-LLM,2026 preprint](papers/pedx-llm.md) | Crossing location choice and prompt examples, rather than dense pedestrian state adaptation |
+| [EfficientPIE, IJCAI2025](papers/efficientpie.md) | Incremental per-stage sample fractions do not establish total label savings |
 | [LOKI, ICCV 2021](papers/loki-method.md) | Four original current states versus shifted future intent; graph/goal supervision versus actual sensor encoding |
 | [ROAD-Waymo, v3](papers/road-waymo-method.md) | Action detection/tube mAP versus given-track state F1; RGB 3D convolutions versus LiDAR input |
 | [TITAN, CVPR 2020](papers/titan.md) | Recognition component, given instances and hierarchical actions, despite a forecasting title |
@@ -113,6 +126,6 @@ The 2026-10-05/06 checks were preliminary. The [2026-10-13 comparison](offline-l
 | Cross-dataset and visibility selection | [Gesnouin et al.](https://arxiv.org/abs/2201.12626), [MulCPred](papers/mulcpred.md) and [ViCross](papers/vicross.md) report prediction-transfer failures | ROAD-Waymo↔LOKI is useful but geography/sensors/semantics/population confound asymmetry | Population-aware controls and exact encoder/teacher recording exposure |
 | Label efficiency, negative transfer and selective labeling | More supervision can conflict; reliable coverage needs independent evidence | Equal target-label access, retained negative ablations, uncertainty only after error analysis | Budget/compute accounting, learning-curve variability, calibration and independent audit |
 
-The [ranked contribution hypotheses](offline-labeling-research-direction.md#strongest-contribution-candidates) are empirical/benchmark evidence first, one conditional complete-track-conditioned mechanism second, and semantically controlled heterogeneous supervision third. These are recommendations under the deadline, not a withdrawal of RQ2 or an established novelty claim. Established ingredients, exact differences, minimal controls and falsifiers are stated in the review. E001 is the preserved diagnostic foundation, not the final method or contribution.
+The October [ranked contribution hypotheses](offline-labeling-research-direction.md#strongest-contribution-candidates) remain historical context. The [2026-11-06 narrowing](../research.md#primary-question-and-practical-endpoint) prioritizes label efficiency and defers retrieval/complementary supervision; the [2026-11-09 review](label-efficient-transfer.md) states the current closest comparisons, control gaps and falsifiers. None establishes novelty. E001 is the preserved diagnostic foundation, not the final method or contribution.
 
 [ARCANE-PedSynth](../datasets/pedsynth-plusplus.md) remains reported rich-synthetic motivation with limited inspected usability. Its former label-efficiency hypothesis is preserved in the [synthetic investigation](../archive/2026-10-01-synthetic-supervision.md); revisit only with new suitable supervision. Missing reviews are not evidence of novelty.

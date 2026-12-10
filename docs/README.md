@@ -1,8 +1,42 @@
 # Research dashboard
 
-Updated **2026-11-16**. We are developing a reliable **offline, given-track pedestrian behavior labeler**. Final architecture and publication contribution remain provisional. Deadline **17 December 2026**; **7–17 December** is protected for buffer and handover. The [literature review](literature/offline-labeling-research-direction.md) supports an empirical study first, with one conditional retrieval or supervision comparison.
+Updated **2026-12-09**. We are developing a reliable **offline, given-track pedestrian behavior labeler**. The [agreed remaining-work direction](research.md#primary-question-and-practical-endpoint) is target-label efficiency and adaptation depth, with automatic coverage at a declared error tolerance as a bounded practical endpoint. The [focused literature update](literature/label-efficient-transfer.md) supports an empirical comparison, not methodological novelty for ordinary adaptation; headline few-shot counts can omit other target access. Detailed protocol and publication contribution remain provisional. Deadline **17 December 2026**; **7–17 December** is protected for buffer and handover.
 
 ## Current evidence
+
+- **[E006c minimum-CE paper replay](../experiments/E006c-euro-pvi-head-adaptation/README.md#minimum-ce-paper-replay).** All 75 fits and 45 zero-fitting cells complete. ROAD leads four-state error at 60% coverage through 100 tracks. At 250 tracks the ensemble leads at **5.49%**, while ROAD's validation cutoff reaches **55.14% coverage at 4.94% observed error**. Replacement tables and Figure 2 are linked. [Best-F1 comparison](../experiments/E006c-euro-pvi-head-adaptation/README.md#five-fold-fitting-budget-curves).
+
+- **[E005 minimum-CE modality comparison](../experiments/E005-spatial-representations/README.md#minimum-ce-paper-modality-comparison).** At zero target fitting, full multimodal lowers four-state error at 60% Euro-PVI coverage to **6.47%** versus **7.14%** for track + RGB, with gains in three of five folds. Track + LiDAR alone trails track features. At 100 tracks, full reaches **6.95%** versus **8.25%** for track + RGB.
+
+- **[E005d multimodal temporal context](../experiments/E005-spatial-representations/README.md#e005d--multimodal-temporal-context).** The BiLSTM improves seed-0 four-state source-validation macro-F1 by **4.19 pp on ROAD** and **5.42 pp on LOKI** over the parameter-matched framewise MLP. On Euro-PVI at 60% coverage, ROAD transfer error falls from **12.07% to 6.47%** for four-state and **1.75% to 0.45%** for binary crossing.
+
+- **[E006e adaptation depth](../experiments/E006e-euro-pvi-adaptation-depth/README.md#results)**. All 30 fits complete. LOKI head + LiDAR reaches **69.04% F1** and **32.05% coverage at 3.96% error**, meeting 5% in all five draws. ROAD head + LiDAR reaches **58.69% coverage at 6.85% error** and has lower error at matched 60% coverage.
+
+- **[E006c LOKI head checkpoint selection](../experiments/E006c-euro-pvi-head-adaptation/README.md#loki-head-selection-by-development-ce)**. Selecting the lowest development CE at 100 fitting tracks raises Euro-PVI F1 from **64.25% to 66.09%** and lowers error at 30% coverage from **6.52% to 5.94%**. One of five draws meets the 5% assessment error target under either rule.
+
+- **[E006c binary head comparison](../experiments/E006c-euro-pvi-head-adaptation/README.md#two-output-binary-head):** with zero fitting tracks, the pooled ROAD four-class head gives **91.05% coverage at 4.52% error**. A ROAD-trained two-output head correctly accepts more true crossings (**78.95% versus 61.28%**) at its development cutoff and raises overall error to **6.32%**. The four-state task remains primary.
+
+- **[E006c ROAD checkpoint selection](../experiments/E006c-euro-pvi-head-adaptation/README.md#road-checkpoint-selection):** the epoch-11 minimum-CE checkpoint reduces error at 60% coverage from **9.41% to 7.69%** after fitting 100 tracks. Its original head reaches **52.68% coverage at 5.71% error** at the development cutoff.
+
+- **[E007a matched epoch-6 control](../experiments/E007a-cross-source-contrastive/README.md#epoch-6-plain-ce-control):** at 100 fitting tracks, contrastive raises F1 from **67.18% to 68.26%** and error at 30% coverage from **4.36% to 6.09%**. Error at 60% is nearly tied. The contrastive direction is closed. ROAD remains the selective-labeling reference.
+
+- **[E006c LiDAR + head adaptation](../experiments/E006c-euro-pvi-head-adaptation/README.md#lidar-adaptation-results):** 20 fits complete. At 100 fitting tracks, the LOKI model reaches **68.52% F1** (+4.27 pp over head-only) and **27.11% coverage at 3.70% error**. ROAD head-only still leads at matched 30% and 60% coverage.
+
+- **[E006c Euro-PVI head adaptation](../experiments/E006c-euro-pvi-head-adaptation/README.md#results):** all 60 matched fits complete. LOKI-only starts lowest and leads mean macro-F1 after adaptation at each positive budget. At 250 tracks it reaches **67.44%** versus **63.67% ROAD / 61.63% joint**. Its logit-gap cutoff meets 5% assessment error in all five draws, with **14.17% mean coverage at 3.72% mean error**.
+
+- **[E006b Euro-PVI transfer](../experiments/E006b-euro-pvi-direct-transfer/README.md#results):** on 469 common tracks, ROAD-only leads track-weighted macro-F1 at **62.10%**, followed by joint **60.58%** and LOKI-only **59.62%**. Waiting is weakest for all three.
+
+- **[E006a joint ROAD–LOKI training](../experiments/E006a-joint-road-loki/README.md#results):** one seed-0 model reaches **70.68% ROAD / 79.10% LOKI** validation macro-F1, close to the single-source **70.36% / 79.36%**, with higher validation CE on both.
+
+- **[E005 matched LOKI head budgets](../experiments/E005-spatial-representations/head-adaptation.md#matched-head-budget-results-2026-11-20):** all 30 fits complete on exact E004a subsets. At 100 tracks, macro-F1 rises **52.31% → 55.97%**, coverage **34.06% → 44.42%**, and observed error falls **8.99% → 5.53%**, with one of five E005 draws at or below 5% error. No draw reaches 60% coverage at 5% error.
+
+- **[E005 direct ROAD → LOKI](../experiments/E005-spatial-representations/README.md#direct-transfer-results-2026-11-20):** ROAD validation F1 **70.36%**. With the unchanged ROAD head, LOKI F1 is **53.63%** full and **53.93%** on the matched E004a assessment, up **12.26 pp** there from the old BiLSTM. The 5% calibration target gives **7.16%** assessment coverage at **5.90%** observed error.
+
+- **[E005 ROAD head budgets](../experiments/E005-spatial-representations/head-adaptation.md#head-budget-results-2026-11-19):** all 30 fits complete. On the same ROAD assessment clips, macro-F1 rises **53.69% → 57.21% at 100 tracks → 63.42% at 1,000**. Crossing improves early and Waiting mainly at 500–1,000 tracks. At 1,000, the 5% calibration target gives **26.75% coverage at 7.13% observed error**, with all five draws over target.
+
+- **[E005 spatial transfer](../experiments/E005-spatial-representations/README.md#full-road-validation-results-2026-11-19):** LOKI F1 **79.36%**, direct ROAD F1 **54.81%** (+8.48 pp over the previous best). Crossing recall rises sharply and Waiting deteriorates. Observed error at 60% coverage falls from 26.40% to 18.62% on the same ROAD validation tracks. Single seed, no matched old-feature LOKI BiLSTM control.
+
+- **[E004c provisional results](../experiments/E004c-adaptation-depth-budgets/README.md#provisional-results-2026-11-17):** all five temporal+head draws reach assessment F1 **50.92/52.91/58.89%** at 25/100/1,000 tracks, versus head-only **50.52/52.31/56.84%**. Target-only is incomplete (n=2/2/1): **26.88/38.99/62.11%**. Source adaptation leads at the two smaller budgets in completed draws, but target-only leads at 1,000 for the sole completed draw; no five-draw conclusion there yet. The 5% calibration targets still overrun on assessment.
 
 - **[Track-difficulty diagnostic](../experiments/E004-label-efficiency/README.md):** saved E002d/E003c predictions on the same 931 LOKI tracks show class-specific observation difficulties rather than a general distance rule. Crossing error rises with distance and low RGB evidence; near-transition frames account for only 4.4% of the LOKI-trained model's weighted errors. [Error-range profiles](../experiments/E004-label-efficiency/README.md#track-quality-by-error-range) qualify perfect-track counts: 74/153 mixed tracks have at most 20% error for the LOKI-trained model. This subset previously informed checkpoint selection; no new training or held-out access.
 
@@ -28,9 +62,9 @@ Updated **2026-11-16**. We are developing a reliable **offline, given-track pede
 
 ## Next work
 
-1. The [E005 ROAD bounded cache and GPU benchmark](../experiments/E005-spatial-representations/README.md#road-waymo-cache-and-training-check) passed. Full ROAD cache preparation and training are pending. A ROAD-trained E005 enables comparison on the same LOKI assessment and draws as E004a.
-2. Resolve the observed calibration-to-assessment error gap before describing automatic acceptance as reliable. Retain class retention and achieved errors; statistical risk guarantees and uncertainty over new recordings remain open. No additional experiment is launched by this review.
-3. Arrange a separate backup for valuable checkpoints/predictions; external storage is **TBD**. Keep the [closure schedule](research.md#schedule); broader sweeps remain deferred while the authorized E005 preparation proceeds.
+1. Use the [matched LOKI head-budget results](../experiments/E005-spatial-representations/head-adaptation.md#matched-head-budget-results-2026-11-20) as the current ROAD → LOKI coverage reference. The 60%-coverage and 5%-error goal remains open.
+2. Replace the manuscript placeholders with the [minimum-CE Euro-PVI results](../experiments/E006c-euro-pvi-head-adaptation/README.md#minimum-ce-paper-replay). Count 200 labeled validation tracks per rotation separately from the fitting budget. Keep [Learn then Test](../experiments/E006c-euro-pvi-head-adaptation/README.md#cluster-level-learn-then-test-cutoff-diagnostic) as the separate zero-fitting cutoff check.
+3. Arrange a separate backup for valuable checkpoints and predictions. External storage is **TBD**. Keep the [closure schedule](research.md#schedule) and defer broader sweeps.
 
 ## Navigation and ownership
 

@@ -15,6 +15,18 @@ BRANCH_FLAGS = {"g": ("geometry_valid",),
                 "g-rgb": ("geometry_valid", "rgb_valid"),
                 "g-utonia": ("geometry_valid", "lidar_valid"),
                 "g-rgb-utonia": ("geometry_valid", "rgb_valid", "lidar_valid")}
+TEMPORAL_BLOCKS = ("bilstm-96", "framewise-mlp")
+
+
+class FramewiseMLPTemporalBlock(nn.Module):
+    """Apply the same two-layer MLP independently to every frame."""
+
+    def __init__(self):
+        super().__init__()
+        self.layers = nn.Sequential(nn.Linear(128, 771), nn.GELU(), nn.Dropout(.1), nn.Linear(771, 128))
+
+    def forward(self, x, valid):
+        return self.layers(x).masked_fill(~valid[..., None], 0.)
 
 
 def _frame_chunks(counts, max_frames, max_padded_tokens, *, sort_by_size=False):
@@ -131,6 +143,9 @@ class E005Classifier(nn.Module):
                 or profile.get("frame_tokens", 0) < 1 or profile.get("ordinary_tokens", 0) < 1):
             raise ValueError("Expected positive frame_chunk, frame_tokens and ordinary_tokens profile limits")
         self.arm, self.profile = arm, dict(profile)
+        temporal = profile.get("temporal", "bilstm-96")
+        if temporal not in TEMPORAL_BLOCKS:
+            raise ValueError(f"Unknown E005 temporal block: {temporal}")
         folded = profile.get("fold_single_query", False)
         if type(folded) is not bool:
             raise ValueError("Expected a boolean fold_single_query setting")
@@ -151,6 +166,10 @@ class E005Classifier(nn.Module):
         self.lidar_norm = nn.LayerNorm(128) if self.lidar is not None else None
         self.fusion = nn.Linear(64 + 128 * int(has_rgb) + 128 * int(has_lidar) + len(BRANCH_FLAGS[arm]), 128)
         self.temporal = BiLSTMTemporalBlock(.1)
+        if temporal == "framewise-mlp":
+            # Consume the BiLSTM initialization draws so all unchanged layers keep their seed-0 weights.
+            with torch.random.fork_rng(devices=[]):
+                self.temporal = FramewiseMLPTemporalBlock()
         self.final_norm = nn.LayerNorm(128)
         self.head = nn.Linear(128, 4)
         branch_supervision = profile.get("branch_supervision", False)

@@ -62,6 +62,8 @@ class E005HeadTest(unittest.TestCase):
             self.assertEqual(config["source_checkpoint_sha256"], "e005-checkpoint")
             self.assertEqual(config["settings"]["check_updates"], [0, 1, 5, 10, 25, 50, 100, 200])
             self.assertEqual(len((fit / "steps.jsonl").read_text().splitlines()), 200)
+            history = json.loads((fit / "history.json").read_text())
+            self.assertEqual(history[0]["validation_f1"], 1.0)
             report = json.loads((output / "report/budget-report.json").read_text())
             self.assertIsNone(report["all_tracks"])
             zero, adapted = report["summary"]

@@ -1,0 +1,148 @@
+% Internal architecture draft. Prepare the sensor assets with scripts/prepare-spatial-branches-figure.py.
+% Build from docs/figures. The synchronized example and its provenance live under outputs/paper/figures.
+% Caption: Per-timestep features and whole-track labeling. The padlocks mark
+% pretrained, frozen encoders. RGB is cropped before DINOv3. Tiny-Utonia encodes the
+% full sweep after 5 cm grid subsampling, then stage 3 and 5 tokens are selected
+% within 20 m of the pedestrian (red dot). The dashed circle marks the crop in
+% both views. The sweep shows returns outside the crop in lighter gray.
+% Each sensor branch uses its own learned query to pool spatial tokens into
+% one 128-dimensional vector. These vectors are concatenated with
+% the 64-dimensional track vector and three availability flags, then projected
+% to 128 dimensions. The lower panel repeats the feature slots before projection
+% at two timesteps. The red outline identifies the frame pictured above. The
+% missing RGB at $t+1$ is schematic. Its feature slot contains a zero vector
+% and its flag is 0. Both timesteps receive a behavior prediction.
+\documentclass{article}
+\usepackage[paperwidth=180mm,paperheight=101mm,margin=0mm]{geometry}
+\usepackage[scaled=.96]{helvet}
+\usepackage{graphicx,tikz}
+\usetikzlibrary{arrows.meta}
+\renewcommand{\familydefault}{\sfdefault}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\topskip}{0pt}
+\graphicspath{{../../outputs/paper/figures/spatial-branches/}}
+\input{../../outputs/paper/figures/spatial-branches/example.tex}
+\definecolor{ink}{HTML}{26343D}
+\definecolor{rgbtone}{HTML}{C5DEF0}
+\definecolor{lidartone}{HTML}{EDD7B6}
+\definecolor{tracktone}{HTML}{C5E0D5}
+\definecolor{timetone}{HTML}{E8E3EF}
+\definecolor{target}{HTML}{AA392F}
+
+\begin{document}
+\noindent\begin{tikzpicture}[x=1mm,y=1mm,text=ink]
+  \path[use as bounding box] (0,-9) rectangle (179.8,91.5);
+  \tikzset{
+    panel/.style={rounded corners=3.2mm},
+    label/.style={font=\sffamily\fontsize{9.2}{10.4}\selectfont,align=center,inner sep=.65mm},
+    small/.style={label,font=\sffamily\fontsize{8.5}{9.4}\selectfont},
+    heading/.style={anchor=west,inner sep=0,font=\sffamily\bfseries\fontsize{11}{12}\selectfont},
+    block/.style={label,draw=ink!62,fill=white,line width=.4pt,rounded corners=.8mm,
+                  minimum height=8mm,minimum width=18mm},
+    encoder/.style={block,fill=black!8,minimum width=22mm,text height=1em,text depth=.3ex},
+    view/.style={inner sep=0,outer sep=0,draw=ink!44,line width=.27pt},
+    flow/.style={-{Latex[length=1mm]},draw=ink,line width=.47pt,shorten <=.65mm,shorten >=.55mm},
+    box/.style={draw=target,line width=.52pt,preaction={draw=white,line width=.95pt}},
+    vector/.style={draw=ink!65,line width=.4pt},
+    term/.style={label,inner sep=0,minimum width=7mm,minimum height=6.7mm},
+    highlight/.style={term,draw=target,fill=white,text=target,line width=.52pt,rounded corners=.6mm}
+  }
+
+  \fill[panel,black!3] (2,24.5) rectangle (178,90);
+  \node[heading] at (6.5,85.4) {One timestep};
+
+  \node[label,anchor=west] (track) at (6,76) {\textbf{Track features}};
+  \node[block,fill=tracktone,minimum width=12mm,minimum height=5mm] (mlp) at (43,76) {MLP};
+  \draw[flow] (track.east)--(mlp.west);
+  \draw[flow] (mlp.east)--(126,76);
+  \draw[vector,fill=tracktone] (126,73.85) rectangle (137,78.15);
+
+  % The camera crop precedes encoding. The LiDAR selection follows encoding.
+  \node[label,anchor=west] at (6,59) {\textbf{RGB}};
+  \begin{scope}[shift={(18.5,49.55)},x=30mm,y=18.891mm]
+    \node[view,anchor=south west] (image) at (0,0) {\includegraphics[width=30mm]{rgb.png}};
+    \draw[box] \FullBox;
+  \end{scope}
+  \begin{scope}[shift={(52.5,48.5)},x=21mm,y=21mm]
+    \node[view,anchor=south west] (crop) at (0,0) {\includegraphics[width=21mm]{crop.png}};
+    \foreach \patch in {1,...,15} {
+      \pgfmathsetmacro\step{\patch/16}
+      \draw[white,opacity=.24,line width=.12pt] (\step,0)--(\step,1) (0,\step)--(1,\step);
+    }
+    \draw[box] \CropBox;
+  \end{scope}
+  \node[small] at (63,45.9) {$3\times$};
+  \node[encoder] (dino) at (90,59) {DINOv3};
+  \draw[flow] (image.east)--(crop.west);
+  \draw[flow] (crop.east)--(dino.west);
+
+  \node[label,anchor=west] at (6,35) {\textbf{LiDAR}};
+  \node[view] (sweep) at (33.5,35) {\includegraphics[width=30mm]{sweep.png}};
+  \node[encoder] (tiny) at (63,35) {Tiny-Utonia};
+  \node[view] (tokens) at (90,35) {\includegraphics[width=18.5mm]{tokens.png}};
+  \node[small] at (90,46.9) {20 m};
+  \draw[flow] (sweep.east)--(tiny.west);
+  \draw[flow] (tiny.east)--(tokens.west);
+  \foreach \encoderNode in {dino,tiny} {
+    \begin{scope}[shift={(\encoderNode.north east)},shift={(-2.7,-1.6)}]
+      \draw[ink,line width=.42pt] (-.62,-.4)--(-.62,.1) arc[start angle=180,end angle=0,radius=.62mm]--(.62,-.4);
+      \fill[ink] (-.95,-1.6) rectangle (.95,-.4);
+      \fill[white] (0,-.95) circle[radius=.16mm];
+    \end{scope}
+  }
+
+  % Each query reads the tokens on its own row.
+  \foreach \y/\inputNode/\tone/\subscript in {59/dino/rgbtone/R,35/tokens/lidartone/L} {
+    \begin{scope}[shift={(0,\y)}]
+      \foreach \offset in {1.3,.65,0} {
+        \draw[vector,fill=\tone] ({106+\offset},{-2.4+\offset}) rectangle ++(4.4,4.4);
+      }
+      \draw[flow] (111.7,0)--(126,0);
+      \node[small] (query) at (118.5,8.9) {$q_{\subscript}$};
+      \draw[flow,shorten >=0pt] (query.south)--(118.5,0);
+      \draw[vector,fill=\tone] (126,-2.15) rectangle (137,2.15);
+    \end{scope}
+    \draw[flow] (\inputNode.east)--(106,\y);
+  }
+
+  % A single segmented vector makes concatenation explicit.
+  \draw[vector,fill=tracktone] (148,64) rectangle (153,70);
+  \draw[vector,fill=rgbtone] (148,55) rectangle (153,64);
+  \draw[vector,fill=lidartone] (148,46) rectangle (153,55);
+  \foreach \y in {41.8,43.2,44.6} {
+    \draw[vector,fill=white] (148,\y) rectangle ++(5,1.4);
+  }
+  \draw[flow] (137,76)--(141,76)--(146,67)--(148,67);
+  \draw[flow] (137,59)--(148,59);
+  \draw[flow] (137,35)--(141,35)--(146,50.5)--(148,50.5);
+  \node[highlight] (fused) at (171.8,56) {$x_t$};
+  \draw[flow] (153,56)--node[small,above=.55mm] {Linear} (fused.west);
+
+  \begin{scope}[yshift=-9mm]
+    \fill[panel,timetone!53] (2,2) rectangle (178,30.5);
+    \node[heading] at (6.5,11.5) {Complete track};
+    \node[highlight] (frameT) at (51,11.5) {$x_t$};
+    \node[term] (nextFrame) at (68,11.5) {$x_{t+1}$};
+    \foreach \x/\frameNode/\rgbFill in {51/frameT/rgbtone,68/nextFrame/white} {
+      \begin{scope}[shift={(\x,0)}]
+        \draw[vector,fill=tracktone] (-6.6,21.5) rectangle (-2.6,26);
+        \draw[vector,fill=\rgbFill,draw=rgbtone!50!ink] (-2.6,21.5) rectangle (2,26);
+        \draw[vector,fill=lidartone] (2,21.5) rectangle (6.6,26);
+      \end{scope}
+      \draw[flow] (\x,21.5)--(\frameNode.north);
+    }
+    \node[small] at (67.7,23.75) {$\mathbf{0}$};
+    \foreach \x in {39,80,139,172} {
+      \node[term] at (\x,11.5) {$\cdots$};
+    }
+    \node[highlight] at (150,11.5) {$\hat y_t$};
+    \node[term] at (161,11.5) {$\hat y_{t+1}$};
+    \node[block,fill=timetone] (bilstm) at (97,11.5) {BiLSTM};
+    \node[block] (classifier) at (120,11.5) {Linear};
+    \draw[flow] (83.5,11.5)--(bilstm.west);
+    \draw[flow] (bilstm.east)--(classifier.west);
+    \draw[flow] (classifier.east)--(135.5,11.5);
+  \end{scope}
+\end{tikzpicture}
+\end{document}

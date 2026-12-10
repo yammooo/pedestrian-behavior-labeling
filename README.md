@@ -61,6 +61,8 @@ Develop and validate locally, commit reviewed changes including `uv.lock` and pu
 
 The Samsung T9 holds the raw datasets under `/run/media/user20/T9/pedestrian-datasets/`. Use `loki_data` for `--loki-root` or the LOKI `--native-input`, and `waymo_v2` for `--waymo-root`. The original ROAD package is `road_waymo`. The merged ROAD index is still at `/home/user20/road_waymo_mapping/merged_pedestrians_20261002`.
 
+The [Euro-PVI behavior-label package](docs/datasets/euro-pvi.md) is at `/run/media/user20/T9/ped_intention_1000`.
+
 If the T9 is unmounted, run `udisksctl mount --block-device /dev/disk/by-label/T9` on Aalto and use the reported mount path. Pass the native-root overrides when older manifests reference the former internal mount. Keep the paths recorded in frozen experiment artifacts for provenance.
 
 ## Inspect LOKI
@@ -435,7 +437,7 @@ The [pilot specification](experiments/E002a-feature-feasibility/README.md#deferr
 
 ### E002a feature caches
 
-On 17 November the old `indexed-road-waymo` cache was removed with user approval to make room for E005. Older ROAD D-DITR commands require rebuilding it; LOKI and RGB caches are retained. [Retirement record](experiments/E005-spatial-representations/README.md#full-preparation-launch).
+On 17 November the old `indexed-road-waymo` cache was removed with user approval to make room for E005. Older ROAD D-DITR commands require rebuilding it; LOKI and RGB caches are retained. [Retirement record](experiments/E005-spatial-representations/implementation.md#full-preparation-launch).
 
 The [cache inventory](experiments/E002a-feature-feasibility/README.md#cache-inventory-and-retirement--2026-10-22) records current paths. The old450 GB point LRU was deleted at the user's request; geometry and geometry+RGB training remain independent of it. Historical LRU cache utilities below can recreate that cache; current training cannot. Indexed storage and training wiring pass bounded checks; full preparation and operational acceptance remain pending. Existing prototype shards remain usable, while new preparation extracts directly from native sweeps.
 
@@ -1081,7 +1083,85 @@ uv run --no-project --python "$PWD/outputs/experiments/E002a/extractor-env/bin/p
   --output "outputs/experiments/E005/runs/loki-g-rgb-utonia-s0-$(date +%Y%m%d-%H%M%S)"
 ```
 
-The default cache is `outputs/experiments/E005/loki-cache-full-20261117`. `g-rgb-utonia` uses the calibrated profile by default on Aalto's idle RTX 4080 Laptop GPU. It keeps the 64-track optimizer batch and FP32 model precision. Use `--no-aalto-fast` to select the original execution profile. The run selects a checkpoint on LOKI validation. Use `--arm g-rgb` and a fresh output name for geometry plus spatial RGB. [Recipe and access](experiments/E005-spatial-representations/README.md#loki-training-pilot) · [Throughput measurements](experiments/E005-spatial-representations/README.md#training-throughput-benchmark-2026-11-19).
+The default cache is `outputs/experiments/E005/loki-cache-full-20261117`. `g-rgb-utonia` uses the calibrated profile by default on Aalto's idle RTX 4080 Laptop GPU. It keeps the 64-track optimizer batch and FP32 model precision. Use `--no-aalto-fast` to select the original execution profile. The run selects a checkpoint on LOKI validation. Use `--arm g-rgb` and a fresh output name for geometry plus spatial RGB. [Recipe and access](experiments/E005-spatial-representations/README.md#loki-training-pilot) · [Throughput measurements](experiments/E005-spatial-representations/implementation.md#training-throughput-benchmark-2026-11-19).
+
+### E005 final BiLSTM modality ablation
+
+Run these three blocks in order in the same Aalto shell. The first trains the six new single-source models. `g` uses track features, `g-rgb` adds spatial DINOv3, and `g-utonia` adds Tiny-Utonia. The full single-source and joint models are reused.
+
+```bash
+cd /home/user20/projects/pedestrian-behavior-labeling-e007a
+export PYTHONPATH="$PWD/src" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+e005="$PWD/outputs/experiments/E005"
+loki_cache="$e005/loki-cache-full-20261117"
+road_cache=/run/media/user20/F47C60057C5FC152/projects/e005-road-cache-full-20261119-224937
+stamp="$(date +%Y%m%d-%H%M%S)"
+ablation="$e005/runs/modality-ablation-$stamp"
+loki_e8="$e005/runs/loki-ce-e8-s0-$stamp"
+py=(uv run --no-project --python "$PWD/outputs/experiments/E002a/extractor-env/bin/python" python -u)
+
+for source in road-waymo loki; do
+  if [[ "$source" == road-waymo ]]; then
+    cache="$road_cache"
+    profile=--aalto-fast
+  else
+    cache="$loki_cache"
+    profile=--no-aalto-fast
+  fi
+  for arm in g g-rgb g-utonia; do
+    "${py[@]}" scripts/train-e005.py --source "$source" --arm "$arm" --device cuda \
+      --cache "$cache" "$profile" --output "$ablation/$source-$arm-s0" || break 2
+  done
+done
+```
+
+Replay the full LOKI model through epoch 8 using its original execution profile.
+
+```bash
+"${py[@]}" scripts/train-e005.py --source loki --arm g-rgb-utonia --device cuda \
+  --cache "$loki_cache" --no-aalto-fast --epochs 8 --output "$loki_e8"
+```
+
+Evaluate both source checkpoint rules with the same Euro-PVI head fitting and coverage protocol.
+
+```bash
+"${py[@]}" scripts/evaluate-e005-modality-ablation-euro-pvi.py \
+  --training-root "$ablation" --loki-epoch8-run "$loki_e8" \
+  --output "$e005/modality-ablation/euro-pvi-$stamp"
+```
+
+Read `comparison.csv` in the evaluation output directory for both selection rules and both fitting budgets. Scores and coverage in this file are fractions.
+
+[Ablation protocol](experiments/E005-spatial-representations/README.md#final-bilstm-modality-ablation).
+
+### E005d multimodal temporal context
+
+On Aalto, use the E005d checkout and a fresh output directory. The script waits for an idle GPU, trains the seed-0 ROAD and LOKI framewise models in order, and runs the matched evaluation.
+
+```bash
+cd "$HOME/projects/pedestrian-behavior-labeling-e005d"
+out="outputs/experiments/E005/runs/e005d-temporal-$(date +%Y%m%d-%H%M%S)"
+bash scripts/queue-e005d-temporal.sh "$out"
+```
+
+[E005d protocol and active run paths](experiments/E005-spatial-representations/README.md#e005d--multimodal-temporal-context).
+
+### E005 auxiliary branch supervision
+
+On Aalto, after the current training sequence is complete, run the single ROAD pilot in the existing experiment checkout.
+
+```bash
+cd /home/user20/projects/pedestrian-behavior-labeling-e007a
+git fetch origin e007a-cross-source-contrastive && git switch --detach c61bcc4
+export PYTHONPATH="$PWD/src" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+uv run --no-project --python "$PWD/outputs/experiments/E002a/extractor-env/bin/python" \
+  python -u scripts/train-e005.py --source road-waymo --arm g-rgb-utonia \
+  --device cuda --aalto-fast --branch-supervision \
+  --cache /run/media/user20/F47C60057C5FC152/projects/e005-road-cache-full-20261119-224937 \
+  --output "outputs/experiments/E005/runs/road-waymo-branch-supervision-s0-$(date +%Y%m%d-%H%M%S)"
+```
+
+[Pilot protocol](experiments/E005-spatial-representations/README.md#auxiliary-branch-supervision-pilot).
 
 ### E005 ROAD-Waymo cache and training check
 
@@ -1100,7 +1180,7 @@ uv run --no-project --python "$extractor" python scripts/benchmark-e005-training
   --road --cache "$cache" --output "$benchmark"
 ```
 
-This checks a six-clip cache and times matched CUDA updates. `train-e005.py --source road-waymo` requires a complete ROAD cache supplied by `--cache`. Aalto uses the measured eight-frame layout with frames ordered by token count for `g-rgb-utonia`. [Protocol and measurements](experiments/E005-spatial-representations/README.md#road-waymo-cache-and-training-check).
+This checks a six-clip cache and times matched CUDA updates. `train-e005.py --source road-waymo` requires a complete ROAD cache supplied by `--cache`. Aalto uses the measured eight-frame layout with frames ordered by token count for `g-rgb-utonia`. [Protocol and measurements](experiments/E005-spatial-representations/implementation.md#road-waymo-cache-and-training-check).
 
 ### E005 ROAD-Waymo transfer
 
@@ -1151,7 +1231,7 @@ uv run --no-project --python "$PWD/outputs/experiments/E002a/extractor-env/bin/p
   --output "outputs/experiments/E005/head-budgets/runs/road-to-loki-$(date +%Y%m%d-%H%M%S)"
 ```
 
-The run uses the exact E004a LOKI track IDs for 30 fits and keeps its validation partitions. [Protocol](experiments/E005-spatial-representations/README.md#matched-loki-head-budgets).
+The run uses the exact E004a LOKI track IDs for 30 fits and keeps its validation partitions. [Protocol](experiments/E005-spatial-representations/head-adaptation.md#matched-loki-head-budgets).
 
 ### E005 ROAD-Waymo head budgets
 
@@ -1164,9 +1244,9 @@ uv run --no-project --python "$PWD/outputs/experiments/E002a/extractor-env/bin/p
   --waymo-root /run/media/user20/T9/pedestrian-datasets/waymo_v2
 ```
 
-The first launch extracts and checks frozen embeddings using CUDA, then fits the heads on CPU. Later launches reuse the completed cache. Results are local under `outputs/experiments/E005/head-budgets/runs/`. [Budgets and reporting](experiments/E005-spatial-representations/README.md#road-waymo-head-budgets).
+The first launch extracts and checks frozen embeddings using CUDA, then fits the heads on CPU. Later launches reuse the completed cache. Results are local under `outputs/experiments/E005/head-budgets/runs/`. [Budgets and reporting](experiments/E005-spatial-representations/head-adaptation.md#road-waymo-head-budgets).
 
-### E005 joint training
+### E006a joint training
 
 From the Aalto experiment checkout, calibrate the mixed CUDA workload, then launch one seed-0 joint run using the selected execution profile:
 
@@ -1188,7 +1268,227 @@ uv run --no-project --python "$extractor" python scripts/train-e005.py \
   --joint-profile "$calibration/benchmark.json" --output "$e005/runs/joint-g-rgb-utonia-s0-$stamp"
 ```
 
-[Joint protocol](experiments/E005-spatial-representations/README.md#joint-training).
+[Joint protocol and results](experiments/E006a-joint-road-loki/README.md). The launcher retains the E005 cache and output paths.
+
+### E006b Euro-PVI smoke
+
+From the Aalto experiment checkout, run all three checkpoints on the fixed calibration smoke sequences:
+
+```bash
+export PYTHONPATH="$PWD/src" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+uv run --no-project --python "$PWD/outputs/experiments/E002a/extractor-env/bin/python" \
+  python scripts/smoke-e006b.py --output "outputs/experiments/E006b/smoke-$(date +%Y%m%d-%H%M%S)"
+```
+
+[Adapter protocol and smoke evidence](experiments/E006b-euro-pvi-direct-transfer/README.md#adapter-smoke).
+
+### E006b Euro-PVI assessment
+
+From the same Aalto checkout, run all three frozen checkpoints on the 469 assessment tracks. The audit file pins the split and release hashes.
+
+```bash
+export PYTHONPATH="$PWD/src" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+uv run --no-project --python "$PWD/outputs/experiments/E002a/extractor-env/bin/python" \
+  python -u scripts/evaluate-e006b.py \
+  --audit outputs/experiments/E006b/dataset-readiness-20261123/audit.json \
+  --output "outputs/experiments/E006b/runs/euro-pvi-assessment-$(date +%Y%m%d-%H%M%S)"
+```
+
+The run shares DINO and Tiny-Utonia features across checkpoints and saves predictions, metrics and plots locally. [Assessment results](experiments/E006b-euro-pvi-direct-transfer/README.md#results).
+
+### E006c Euro-PVI head adaptation
+
+From the Aalto experiment checkout, fit the ROAD-only and joint heads on matched Euro-PVI track draws.
+
+```bash
+export PYTHONPATH="$PWD/src" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+uv run --no-project --python "$PWD/outputs/experiments/E002a/extractor-env/bin/python" \
+  python -u scripts/run-e006c.py \
+  --dataset /run/media/user20/T9/ped_intention_1000 \
+  --audit outputs/experiments/E006b/dataset-readiness-20261123/audit.json \
+  --e006b-run outputs/experiments/E006b/runs/euro-pvi-assessment-20261123-113400 \
+  --outputs-root outputs --device cuda --fit-device cpu \
+  --output "outputs/experiments/E006c/runs/euro-pvi-head-adaptation-$(date +%Y%m%d-%H%M%S)"
+```
+
+The run shares feature extraction on CUDA and fits the two models' linear heads on CPU. It saves local predictions, metrics and figures. [Protocol](experiments/E006c-euro-pvi-head-adaptation/README.md).
+
+To add LOKI-only to the completed comparison, use the exact saved draw plan from that run.
+
+```bash
+export PYTHONPATH="$PWD/src" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+uv run --no-project --python "$PWD/outputs/experiments/E002a/extractor-env/bin/python" \
+  python -u scripts/run-e006c.py --source loki \
+  --subset-plan outputs/experiments/E006c/runs/euro-pvi-head-adaptation-20261123-133549/subset-plans.json \
+  --output "outputs/experiments/E006c/runs/euro-pvi-loki-head-adaptation-$(date +%Y%m%d-%H%M%S)"
+```
+
+### E006c Euro-PVI LiDAR readout adaptation
+
+From the same Aalto checkout on the `e006c-lidar-adaptation` branch, run the LOKI checkpoint on the 20 saved E006c draws.
+
+```bash
+export PYTHONPATH="$PWD/src" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+uv run --no-project --python "$PWD/outputs/experiments/E002a/extractor-env/bin/python" \
+  python -u scripts/run-e006c-lidar-adaptation.py \
+  --max-updates 300 \
+  --output "outputs/experiments/E006c/runs/euro-pvi-lidar-adaptation-$(date +%Y%m%d-%H%M%S)"
+```
+
+To time one draw, add `--budget 100 --draw 0` and replace the update cap with 20. The runner extracts inputs once per attempt, then saves selected checkpoints, predictions and matched coverage/error summaries locally. [Protocol](experiments/E006c-euro-pvi-head-adaptation/README.md#lidar-spatial-readout-adaptation).
+
+### E006d LiDAR spatial sensitivity
+
+From the separate Aalto E006d worktree, with `outputs` pointing to the existing experiment outputs:
+
+```bash
+export PYTHONPATH="$PWD/src" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+uv run --no-project --python "$PWD/outputs/experiments/E002a/extractor-env/bin/python" \
+  python -u scripts/run-e006d-lidar-sensitivity.py \
+  --loki-root /run/media/user20/T9/pedestrian-datasets/loki_data \
+  --output "outputs/experiments/E006d/loki-validation-$(date +%Y%m%d-%H%M%S)"
+```
+
+Add `--panel-size 1` for the integration smoke. [Five-condition protocol](experiments/E006d-lidar-spatial-sensitivity/README.md).
+
+### E006e Euro-PVI adaptation depth
+
+On Aalto, reproduce the 15 LOKI fits on the five saved E006c 100-track draws. Use `--source road-waymo` in a separate attempt to reproduce the ROAD fits.
+
+```bash
+cd /home/user20/projects/pedestrian-behavior-labeling-e007a
+export PYTHONPATH="$PWD/src" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+uv run --no-project --python "$PWD/outputs/experiments/E002a/extractor-env/bin/python" \
+  python -u scripts/run-e006e-adaptation.py --source loki \
+  --output "outputs/experiments/E006e/runs/euro-pvi-depth-loki-$(date +%Y%m%d-%H%M%S)"
+```
+
+[E006e protocol](experiments/E006e-euro-pvi-adaptation-depth/README.md).
+
+### E007a cross-source contrastive training
+
+On Aalto, reuse the E005 feature caches and the E006a joint profile for one seed-0 run.
+
+```bash
+cd /home/user20/projects/pedestrian-behavior-labeling-e007a
+export PYTHONPATH="$PWD/src" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+e005="$PWD/outputs/experiments/E005"
+uv run --no-project --python "$PWD/outputs/experiments/E002a/extractor-env/bin/python" \
+  python -u scripts/train-e007a.py --device cuda \
+  --loki-cache "$e005/loki-cache-full-20261117" \
+  --road-cache /run/media/user20/F47C60057C5FC152/projects/e005-road-cache-full-20261119-224937 \
+  --joint-profile "$e005/benchmarks/joint-20261121-174411/benchmark.json" \
+  --output "$PWD/outputs/experiments/E007a/runs/joint-s0-$(date +%Y%m%d-%H%M%S)"
+```
+
+[E007a protocol](experiments/E007a-cross-source-contrastive/README.md).
+
+### E007a Euro-PVI head adaptation
+
+On Aalto, evaluate both E007a checkpoints and fit their heads on the five saved E006c 100-track draws.
+
+```bash
+cd /home/user20/projects/pedestrian-behavior-labeling-e007a
+export PYTHONPATH="$PWD/src" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+uv run --no-project --python "$PWD/outputs/experiments/E002a/extractor-env/bin/python" \
+  python -u scripts/run-e007a-head.py \
+  --output "outputs/experiments/E007a/runs/euro-pvi-head-$(date +%Y%m%d-%H%M%S)"
+```
+
+[Matched comparison](experiments/E007a-cross-source-contrastive/README.md#euro-pvi-head-adaptation).
+
+### E007 domain-adversarial pilot
+
+On Aalto, start the fixed six-epoch joint run with `λ=0.3`. CUDA must be available.
+If the internal ROAD cache partition is unmounted after a reboot, run
+`udisksctl mount --block-device /dev/nvme0n1p3 --options ro` in your Aalto terminal.
+The launcher below uses the partition's current mount path.
+
+```bash
+(
+set -e
+cd "$HOME/projects/pedestrian-behavior-labeling-e007a"
+nvidia-smi -L
+road_cache="$(findmnt -nr -S /dev/nvme0n1p3 -o TARGET)/projects/e005-road-cache-full-20261119-224937"
+test -r "$road_cache/manifest.json"
+git switch --detach e007-domain-adversarial-pilot
+export PYTHONPATH="$PWD/src" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+e005="$PWD/outputs/experiments/E005"
+uv run --no-project --python "$PWD/outputs/experiments/E002a/extractor-env/bin/python" \
+  python -u scripts/train-e007-domain-adversarial.py --device cuda \
+  --loki-cache "$e005/loki-cache-full-20261117" \
+  --road-cache "$road_cache" \
+  --joint-profile "$e005/benchmarks/joint-20261121-174411/benchmark.json" \
+  --output "$PWD/outputs/experiments/E007/runs/domain-adversarial-lambda03-e6-$(date +%Y%m%d-%H%M%S)"
+)
+```
+
+Use the run's epoch-6 `last.pt` for the matched comparison. [Pilot protocol](experiments/E007-cross-dataset-representation-learning/README.md#class-conditional-domain-adversarial-pilot).
+
+### E006a epoch-6 comparison
+
+On Aalto, replay the first six epochs of the original E006a joint run. After verifying the replay against the saved source-validation history, the head runner evaluates epoch 6 on the original Euro-PVI splits and the five E006c 100-track draws.
+
+```bash
+cd /home/user20/projects/pedestrian-behavior-labeling-e007a
+export PYTHONPATH="$PWD/src" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+extractor="$PWD/outputs/experiments/E002a/extractor-env/bin/python"
+e005="$PWD/outputs/experiments/E005"
+stamp="$(date +%Y%m%d-%H%M%S)"
+control="$e005/runs/joint-plain-ce-e6-s0-$stamp"
+
+uv run --no-project --python "$extractor" python -u scripts/train-e005.py \
+  --source joint --device cuda --epochs 6 \
+  --loki-cache "$e005/loki-cache-full-20261117" \
+  --road-cache /run/media/user20/F47C60057C5FC152/projects/e005-road-cache-full-20261119-224937 \
+  --joint-profile "$e005/benchmarks/joint-20261121-174411/benchmark.json" \
+  --output "$control" && \
+uv run --no-project --python "$extractor" python -u scripts/run-e007a-head.py \
+  --e006a-epoch6-run "$control" \
+  --output "outputs/experiments/E007a/runs/euro-pvi-plain-ce-e6-$stamp"
+```
+
+### ROAD epoch-11 comparison
+
+Replay the original ROAD-only E005 recipe through its minimum validation CE at epoch 11. The Euro-PVI launcher checks the replay against the archived source history and evaluates the original head and the five saved E006c 100-track draws.
+
+```bash
+cd /home/user20/projects/pedestrian-behavior-labeling-e007a
+export PYTHONPATH="$PWD/src" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+extractor="$PWD/outputs/experiments/E002a/extractor-env/bin/python"
+stamp="$(date +%Y%m%d-%H%M%S)"
+control="$PWD/outputs/experiments/E005/runs/road-ce-e11-s0-$stamp"
+
+uv run --no-project --python "$extractor" python -u scripts/train-e005.py \
+  --source road-waymo --arm g-rgb-utonia --device cuda --epochs 11 \
+  --cache /run/media/user20/F47C60057C5FC152/projects/e005-road-cache-full-20261119-224937 \
+  --output "$control" && \
+uv run --no-project --python "$extractor" python -u scripts/run-e007a-head.py \
+  --road-epoch11-run "$control" \
+  --output "outputs/experiments/E006c/runs/euro-pvi-road-ce-e11-$stamp"
+```
+
+### E006c two-output binary head
+
+On Aalto, extract the frozen ROAD epoch-11 features once. Then train a two-output head on ROAD and fit copies on the five saved Euro-PVI 100-track draws.
+
+```bash
+cd /home/user20/projects/pedestrian-behavior-labeling-e007a
+export PYTHONPATH="$PWD/src" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+extractor="$PWD/outputs/experiments/E002a/extractor-env/bin/python"
+source_features="outputs/experiments/E006c/binary-head-source-20261129"
+target_features="outputs/experiments/E006c/runs/euro-pvi-road-ce-e11-20261127-144813/features/road-ce-epoch11"
+subset_plan="outputs/experiments/E006c/runs/euro-pvi-head-adaptation-20261123-133549/subset-plans.json"
+
+uv run --no-project --python "$extractor" python -u scripts/extract-e006c-binary-road-features.py \
+  --output "$source_features"
+
+uv run --no-project --python "$extractor" python -u scripts/run-e006c-binary-head.py \
+  --source-features "$source_features" --target-features "$target_features" --subset-plan "$subset_plan" \
+  --output "outputs/experiments/E006c/runs/euro-pvi-binary-head-$(date +%Y%m%d-%H%M%S)"
+```
+
+Run feature extraction only when the two source archives need to be created. [Binary head comparison](experiments/E006c-euro-pvi-head-adaptation/README.md#two-output-binary-head).
 
 ## E004c adaptation-depth label budgets
 
